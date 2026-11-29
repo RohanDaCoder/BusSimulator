@@ -1,0 +1,28 @@
+// Overview of /home/z/my-project/download/BusSimulatorIndonesia_4.7.1.xapk
+
+package           com.maleo.bussimulatorid
+version            (2006550)
+classes           0 top-level, 0 methods, 0 dex
+
+// code by origin (classes / methods), top first
+
+// application flags
+
+// permissions (0)
+
+// exported components (reachable by other apps)
+
+// deep links (0)
+
+// signature
+schemes           v1 (JAR), v2, v3
+subject           O=Maleo, C=ID
+issuer            O=Maleo, C=ID
+valid             2017-03-19 to 2067-03-07
+key               RSA
+SHA-256           60:13:D3:D9:B9:8D:A7:DC:69:2D:0B:41:E3:CA:D6:18:DA:94:61:51:3F:DB:44:C8:33:D4:23:20:5B:22:E4:55
+SHA-1             C5:3E:80:D4:5D:8B:BB:64:03:D7:72:C9:D5:1B:F6:9F:74:5F:1D:86
+
+// native libraries (0), with meanings
+
+// assets: 9097 files, 464.7 MB, largest assets/bin/Data/globalgamemanagers (26.7 MB)

@@ -1,0 +1,23 @@
+* text=auto
+
+*.cs       text diff=csharp
+*.meta     text
+*.asset    text
+*.unity    text
+*.mat      text
+*.json     text
+*.yml      text
+*.yaml     text
+*.md       text
+*.ps1      text
+*.py       text
+*.sh       text
+
+*.png      binary
+*.jpg      binary
+*.wav      binary
+*.ogg      binary
+*.xapk     binary
+*.apk      binary
+*.so       binary
+*.dex      binary

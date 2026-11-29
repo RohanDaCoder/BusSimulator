@@ -1,0 +1,81 @@
+// Overview of /home/z/my-project/game-src/splits/com.maleo.bussimulatorid.apk
+
+package           com.maleo.bussimulatorid
+version           4.7.1 (2006550)
+min / target SDK  24 / 36
+classes           19559 top-level, 205457 methods, 4 dex
+
+// code by origin (classes / methods), top first
+com.google                    7084 / 52592
+other code                    5860 / 23799
+androidx                      2649 / 30654
+com.inmobi                    1423 / 6215
+kotlinx                        686 / 5681
+kotlin                         664 / 8861
+com.facebook                   507 / 5316
+org.chromium                   162 / 1502
+com.unity3d                    153 / 758
+okhttp3                        127 / 1616
+okio                            71 / 1282
+android                         42 / 417
+
+// application flags
+debuggable                   false
+allowBackup                  true    <- review
+networkSecurityConfig        @xml/network_security_config
+requestLegacyExternalStorage true
+
+// permissions (19)
+android.permission.INTERNET
+android.permission.ACCESS_NETWORK_STATE
+android.permission.WRITE_EXTERNAL_STORAGE
+android.permission.READ_EXTERNAL_STORAGE    <- dangerous
+android.permission.READ_BASIC_PHONE_STATE
+com.google.android.gms.permission.AD_ID
+android.permission.WAKE_LOCK
+com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE
+android.permission.ACCESS_ADSERVICES_ATTRIBUTION
+android.permission.ACCESS_ADSERVICES_AD_ID
+android.permission.ACCESS_ADSERVICES_CUSTOM_AUDIENCE
+android.permission.ACCESS_ADSERVICES_TOPICS
+android.permission.FOREGROUND_SERVICE
+android.permission.FOREGROUND_SERVICE_DATA_SYNC
+com.maleo.bussimulatorid.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+com.android.vending.CHECK_LICENSE
+android.permission.ACCESS_WIFI_STATE
+android.permission.READ_MEDIA_IMAGES
+android.permission.READ_MEDIA_AUDIO
+
+// exported components (reachable by other apps)
+provider  com.facebook.FacebookContentProvider
+activity  com.unity3d.player.UnityPlayerActivity
+activity  com.facebook.unity.FBUnityAppLinkActivity
+activity  com.facebook.unity.FBUnityDeepLinkingActivity
+activity  com.facebook.CustomTabActivity
+activity  com.google.android.gms.games.internal.v2.appshortcuts.PlayGamesAppShortcutsActivity
+service   com.google.android.gms.nearby.exposurenotification.WakeUpService
+service   com.google.android.play.core.assetpacks.AssetPackExtractionService
+receiver  com.google.android.play.core.assetpacks.SessionStateBroadcastReceiver
+service   androidx.work.impl.background.systemjob.SystemJobService
+receiver  androidx.work.impl.diagnostics.DiagnosticsReceiver
+receiver  androidx.profileinstaller.ProfileInstallReceiver
+
+// deep links (5)
+fbconnect://cct.com.maleo.bussimulatorid
+http://*
+https://*
+market://*
+sms://*
+
+// signature
+schemes           v2, v3
+subject           O=Maleo, C=ID
+issuer            O=Maleo, C=ID
+valid             2017-03-19 to 2067-03-07
+key               RSA
+SHA-256           60:13:D3:D9:B9:8D:A7:DC:69:2D:0B:41:E3:CA:D6:18:DA:94:61:51:3F:DB:44:C8:33:D4:23:20:5B:22:E4:55
+SHA-1             C5:3E:80:D4:5D:8B:BB:64:03:D7:72:C9:D5:1B:F6:9F:74:5F:1D:86
+
+// native libraries (0), with meanings
+
+// assets: 8 files, 0.1 MB, largest res/raw/inmobi_omid_js.js (0.0 MB)

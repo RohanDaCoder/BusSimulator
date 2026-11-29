@@ -1,0 +1,55 @@
+# --- Unity generated ---
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/MemoryCaptures/
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+sysinfo.txt
+*.apk
+*.aab
+*.apks
+*.obb
+*.xapk
+*.unitypackage
+*.app
+*.so
+
+# --- IDE / editor noise ---
+.vs/
+.idea/
+.vscode/
+*.csproj
+*.sln
+*.user
+*.userprefs
+*.pidb.meta
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+
+# --- Unity .meta noise for non-Unity folders (docs/, tools/) ---
+# Unity generates .meta files for every folder inside a project; these folders
+# are plain documentation/tooling and their meta files stay local-only.
+/docs.meta
+/tools.meta
+/docs/**/*.meta
+/tools/**/*.meta
+
+# --- Original game data: never commit (see docs/ASSET_EXTRACTION.md) ---
+# The XAPK, any split APKs, native libs and extracted game assets are the
+# property of Maleo and must not enter this repository.
+/Assets/_BusSim/Content/
+/Assets/_BusSim/Content.meta
+*.il2cpp
+global-metadata.dat

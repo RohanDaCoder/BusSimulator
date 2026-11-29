@@ -1,0 +1,110 @@
+// /home/z/my-project/download/BusSimulatorIndonesia_4.7.1.xapk  467.0 MB, 9102 entries
+
+// by kind (compressed / uncompressed, files)
+assets                    464.7 MB  99.5%     464.7 MB   9097
+META-INF                    787 KB   0.2%      1801 KB   3
+other                         1 KB   0.0%         2 KB   2
+
+// biggest 25 entries (compressed / uncompressed)
+   26.7 MB    26.7 MB   assets/bin/Data/globalgamemanagers
+   14.3 MB    14.3 MB   assets/bin/Data/Managed/Metadata/global-metadata.dat
+   4097 KB    4097 KB   assets/bin/Data/c141ce01c2021a84a861ee3ea89c668c
+   4097 KB    4097 KB   assets/bin/Data/00d665b6c3a8e894a81c29e177c83af7
+   3273 KB    3273 KB   assets/audience_network.dex
+   1800 KB    1800 KB   assets/bin/Data/c1b8406f90d563545aae8f2e32986a12
+   1698 KB    1698 KB   assets/bin/Data/Resources/unity_builtin_extra
+   1536 KB    1536 KB   assets/bin/Data/sharedassets7.resource
+   1453 KB    1453 KB   assets/bin/Data/bb58b654973a0d94ebc9dceba472cc70
+   1407 KB    1407 KB   assets/bin/Data/5436389768265fa48a75e5bfdd4eb1fa
+   1407 KB    1407 KB   assets/bin/Data/5e49f5c6c36d5eb4eb3de1e4eb34b313
+   1407 KB    1407 KB   assets/bin/Data/dff31473672bbcb46b9115971fbaf275
+   1366 KB    1366 KB   assets/bin/Data/05cc00ae29758f94d94bcddff1f73207
+   1366 KB    1366 KB   assets/bin/Data/a16a9d7d7ac114441b42d8bb25e78135
+   1366 KB    1366 KB   assets/bin/Data/a589b6c2660097241b25c39e4cb13f67
+   1366 KB    1366 KB   assets/bin/Data/6fce55518b2335d4bbde791c8ed16864
+   1366 KB    1366 KB   assets/bin/Data/a266031d9ccd0ed48bc3203f4ed07135
+   1366 KB    1366 KB   assets/bin/Data/e9ffafed15a33ee449e03a7e69b55e28
+   1366 KB    1366 KB   assets/bin/Data/0dbbd7720467753408a22ad858307690
+   1366 KB    1366 KB   assets/bin/Data/113f4662f23482e4287cd22794bb09ee
+   1366 KB    1366 KB   assets/bin/Data/2b667b989b3489842ac777063ebc651f
+   1366 KB    1366 KB   assets/bin/Data/47ef8bf13c913494da679eaf2413916f
+   1366 KB    1366 KB   assets/bin/Data/6011c41f325252844aaee6cc90930c20
+   1366 KB    1366 KB   assets/bin/Data/66d83f5eb29fe7849986ace8a33c12d0
+   1366 KB    1366 KB   assets/bin/Data/808d7e06155a5c94a96c6d1b2036ea28
+
+// duplicate files (same CRC and size): 48 groups, 726 KB could be saved
+    111 KB x2
+             assets/bin/Data/146db6e272f62e64ab53b1eb3a12b488
+             assets/bin/Data/de4504e70bac28c4ebd2fcac0fd39129
+     90 KB x2
+             assets/bin/Data/3d4d211f58c6baf4ea636fc5e3844eac
+             assets/bin/Data/dd4fb50445256c648b70af3ad919e428
+     67 KB x2
+             assets/bin/Data/8aa8d5c9559ac9e41bbfd0e0d95f8de8
+             assets/bin/Data/98c3f74349ab36d45a1faaf977689062
+     43 KB x2
+             assets/bin/Data/3ff15b5a07657774e81010f2232db0d5
+             assets/bin/Data/997a43b767814dd0a7642ec9b78cba41
+     38 KB x2
+             assets/bin/Data/16866fc1511c6cf4aab3925102ce726c
+             assets/bin/Data/4adcc1147ed064c42ae2e4068a88d775
+     35 KB x2
+             assets/bin/Data/d672136e4c0a66945b851e009f6f42b0
+             assets/bin/Data/f4c300f30864b584fbf044fd7689e96d
+     34 KB x2
+             assets/bin/Data/5135dd2f5761f7e4ab610268b8e25c65
+             assets/bin/Data/c9538019107ced840b209732f765fe15
+     34 KB x2
+             assets/bin/Data/d8e5d401190805845a1a0a5c62540ec9
+             assets/bin/Data/fe2a6198b7801474da95c727fd2a865f
+     27 KB x2
+             assets/bin/Data/3d3abf7e9ab0abf43b8b0e9243603462
+             assets/bin/Data/f23c23d2054b87a47ac077fc08342b96
+     26 KB x2
+             assets/bin/Data/3e0425e35d53dda4cae48b0796275ca2
+             assets/bin/Data/88fd491522ae13b4a866541c4ed7a67f
+     25 KB x2
+             assets/bin/Data/6f01f651ecfb7544cb5dedfae5447258
+             assets/bin/Data/bd6af4c39abe84d4c9bcdd976a4277c3
+     25 KB x2
+             assets/bin/Data/711e849c191ece94d956ddfd5994b1af
+             assets/bin/Data/755b34702568e0f45b87429e9f58b167
+     24 KB x2
+             assets/bin/Data/14f28a0d000134342a631f9ded733818
+             assets/bin/Data/758150968767ecd4fb11ce2c54dbdaff
+     19 KB x2
+             assets/bin/Data/6d3b4649de73ae34fba888eddc3af84d
+             assets/bin/Data/f06617cbcc930fe4db06e26fefab8127
+     13 KB x2
+             assets/bin/Data/1c67394d347b9514ba579c671b26bf37
+             assets/bin/Data/37d47baad2848244c8bbb2cec59dc348
+     13 KB x2
+             assets/bin/Data/5b1fd42bfdf159742bd4840b50eb951c
+             assets/bin/Data/a542cca1a7939a04786a83d5308e1928
+      9 KB x2
+             assets/bin/Data/4adc8f37bb51e36409df738f64ef9936
+             assets/bin/Data/a920bff7018181740b9ef3e4c1350143
+      8 KB x2
+             assets/bin/Data/46300a29e9de87148bd04934ce307da5
+             assets/bin/Data/9dde0e3c49c68f747b6a597834378b83
+      7 KB x2
+             assets/bin/Data/1f64bb704586e52438129a690cfd5cb0
+             assets/bin/Data/913c28a71f660784c96fc588417b0e49
+      7 KB x2
+             assets/bin/Data/18b5b88c94b50e746bb6f74183068c80
+             assets/bin/Data/6dd812188fde8134cbdb544db8bda821
+      6 KB x2
+             assets/bin/Data/16ad3e25d85e8084ea0b45b7fad48c3b
+             assets/bin/Data/c5051ff068619364b9eca22d75e06d47
+      6 KB x2
+             assets/bin/Data/4b5d7aba418ba48498cc1be381a206f3
+             assets/bin/Data/de0832f0e8b503f44a343b6122ef8291
+      6 KB x2
+             assets/bin/Data/540c41e1cffde1d4c9280d5522e8c66b
+             assets/bin/Data/54bcc70e2536cea489a3cd8824bb6599
+      6 KB x2
+             assets/bin/Data/38f158896e4ac9a4f9825844f570fdd5
+             assets/bin/Data/6f017437939f8f14ab4ef42167ad9357
+      6 KB x2
+             assets/bin/Data/0265c321ee9fb304ba307957ccf79337
+             assets/bin/Data/57a7c96afb1131c4e9091afc7e39ba22

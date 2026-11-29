@@ -1,0 +1,75 @@
+name: Build & Test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+jobs:
+  test:
+    name: EditMode tests
+    runs-on: ubuntu-latest
+    # The CI jobs stay quiet until the UNITY_LICENSE secret is configured.
+    # Set repository variable CI_ENABLED=true (Settings > Secrets and variables >
+    # Actions > Variables) to enable push-triggered runs. Manual "Run workflow"
+    # always runs, regardless of the variable.
+    if: ${{ vars.CI_ENABLED == 'true' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+
+      - name: Cache Unity Library
+        uses: actions/cache@v6
+        with:
+          path: Library
+          key: Library-Tests-${{ hashFiles('Packages/manifest.json') }}
+          restore-keys: Library-Tests-
+
+      - name: Run EditMode tests
+        id: tests
+        uses: game-ci/unity-test-runner@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        with:
+          testMode: EditMode
+          artifactsPath: test-artifacts
+          coverageEnabled: false
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: editmode-test-results
+          path: ${{ steps.tests.outputs.artifactsPath }}
+
+  build:
+    name: Build Windows x64
+    runs-on: ubuntu-latest
+    needs: test
+    if: ${{ vars.CI_ENABLED == 'true' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+
+      - name: Cache Unity Library
+        uses: actions/cache@v6
+        with:
+          path: Library
+          key: Library-StandaloneWindows64-${{ hashFiles('Packages/manifest.json') }}
+          restore-keys: Library-StandaloneWindows64-
+
+      - name: Build project
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        with:
+          targetPlatform: StandaloneWindows64
+          versioningMethod: None
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v7
+        with:
+          name: BusSimulator-Windows-x64
+          path: build

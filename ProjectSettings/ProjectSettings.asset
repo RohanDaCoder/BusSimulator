@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!129 &1
+PlayerSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 26
+  productGUID: 7a1c4d9e2f3b4a5c8d9e0f1a2b3c4d5e
+  AndroidProfiler: 0
+  AndroidFilterTouchesWhenObscured: 0
+  AndroidEnableSustainedPerformanceMode: 0
+  defaultScreenOrientation: 4
+  targetDevice: 2
+  useOnDemandResources: 0
+  accelerometerFrequency: 60
+  companyName: RohanDaCoder
+  productName: Bus Simulator Indonesia - Windows Port
+  defaultCursor: {fileID: 0}
+  cursorHotspot: {x: 0, y: 0}
+  m_ScriptingVersion: 0
+  m_ScriptingBackend:
+    Standalone: 0
+  apiCompatibilityLevel: 6
+  activeInputHandler: 0
+  cloudServicesEnabled: 0
+  usePlayerLog: 1
+  bakeCollisionMeshes: 0
+  forceSingleInstance: 0
+  resizableWindow: 1
+  useMacAppStoreValidation: 0
+  runInBackground: 0
+  muteOtherAudioSources: 0
+  allowFullscreenSwitch: 1
+  fullscreenMode: 3
+  defaultScreenWidth: 1280
+  defaultScreenHeight: 720
+  defaultScreenWidthWeb: 960
+  defaultScreenHeightWeb: 600
+  bundleVersion: 0.1.0
+  preloadedAssets: []
+  metroInputSource: 0
+  m_BuildTargetVRSettings: []
+  stripEngineCode: 1
