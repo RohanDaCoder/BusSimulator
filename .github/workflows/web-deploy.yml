@@ -26,14 +26,12 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: engine-root: "."
 
       - name: Build wasm
         run: cargo build --release --target wasm32-unknown-unknown
 
       - name: Install wasm-bindgen 0.2.130 (pinned in Cargo.toml)
-        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+        run: cargo install wasm-bindgen-cli --version 0.2.130
 
       - name: Assemble dist
         run: |
