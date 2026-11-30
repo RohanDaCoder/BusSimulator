@@ -375,8 +375,18 @@ init().catch((err) => {
         dbg('idb cache hit:', cached.name, cached.bytes.byteLength, 'bytes');
         say('loading cached pack …');
         await handlePackBytes(cached.bytes, cached.name); // already an ArrayBuffer
+      } else if (!params.has('bare')) {
+        // fresh visit: auto-load the hosted sample pack so the game works
+        // out of the box (?bare=1 boots the pure engine with no content)
+        dbg('idb cache empty — auto-loading sample.bspk');
+        try {
+          const bytes = await fetchPackUrl('sample.bspk', { quiet: true });
+          await handlePackBytes(bytes, 'sample.bspk');
+        } catch (e) {
+          dbg('sample pack unavailable (engine idles at the menu): ' + e.message);
+        }
       } else {
-        dbg('idb cache empty — starting with the default bus');
+        dbg('bare boot — no pack, no auto-load');
       }
     }
   } catch (e) {

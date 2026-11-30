@@ -285,8 +285,28 @@ pub fn spawn_hud(mut commands: Commands, font: Res<UiFont>) {
         });
 }
 
-pub fn update_menu_status(pack: Res<PackResource>, mut q: Query<&mut Text, With<PackStatusText>>) {
+pub fn update_menu_status(
+    time: Res<Time>,
+    pack: Res<PackResource>,
+    mut toasts: EventReader<Toast>,
+    mut queue: ResMut<ToastQueue>,
+    mut q: Query<&mut Text, With<PackStatusText>>,
+) {
     let Ok(mut text) = q.get_single_mut() else { return };
+    // transient menu toasts (blocked ENTER, pack errors) own the line for a
+    // few seconds so key presses never feel dead
+    let dt = time.delta_seconds();
+    for t in toasts.read() {
+        queue.items.push((t.0.clone(), 3.2));
+    }
+    queue.items.retain_mut(|(_, life)| {
+        *life -= dt;
+        *life > 0.0
+    });
+    if let Some((latest, _)) = queue.items.last() {
+        text.sections[0].value = latest.clone();
+        return;
+    }
     let line = match pack.0.as_ref() {
         Some(p) if p.can_drive() => format!(
             "PACK LOADED: {} — {} — {} instances, {} halte, {} SPBU",
@@ -302,7 +322,10 @@ pub fn update_menu_status(pack: Res<PackResource>, mut q: Query<&mut Text, With<
         Some(_) => {
             "pack loaded but has NO MAP SCENE — rebuild it with tools/bussid_pack.py 0.4+".to_string()
         }
-        None => "no pack loaded — the engine ships no content. Load your .bspk (built from your own XAPK) above.".to_string(),
+        None => "NO PACK LOADED — this engine ships no content (reVC model): \
+                  build your .bspk from YOUR OWN XAPK with tools/bussid_pack.py \
+                  and load it above, or open the page with ?url=<pack>"
+            .to_string(),
     };
     text.sections[0].value = line;
 }
@@ -351,7 +374,9 @@ pub fn update_hud(
             t.sections[0].value = "Menunggu penumpang naik…".into();
         } else if let Some(target) = state.current_target {
             if let Some(h) = haltes.get(target) {
-                let d = (Vec3::new(-h.pos[0], h.pos[1], h.pos[2]) - bus).length();
+                let dx = -h.pos[0] - bus.x;
+                let dz = h.pos[2] - bus.z;
+                let d = (dx * dx + dz * dz).sqrt();
                 t.sections[0].value = format!("Next: {} — {} m", name(target), d.round() as i32);
             } else {
                 t.sections[0].value = format!("Next: {}", name(target));

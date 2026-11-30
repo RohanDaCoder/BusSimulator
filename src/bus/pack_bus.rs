@@ -2,7 +2,7 @@
 //! livery textures, pack-defined wheels (or estimated from body dims).
 
 use super::{colored, spawn_wheel_set, BusCtx};
-use crate::pack::{parse_bmsh, png_image, LoadedPack};
+use crate::pack::{decode_image, parse_bmsh, LoadedPack};
 use crate::prelude::*;
 use std::f32::consts::PI;
 
@@ -63,7 +63,7 @@ pub fn build(ctx: &mut BusCtx, loaded: &LoadedPack) {
             ctx.assets.mesh_handles.push(mesh_handle.clone());
 
             let material = match &part.texture {
-                Some(tex_name) => match loaded.file(tex_name).and_then(|b| png_image(b)) {
+                Some(tex_name) => match loaded.file(tex_name).and_then(|b| decode_image(b)) {
                     Some(image) => {
                         let ih = ctx.images.add(image);
                         ctx.assets.image_handles.push(ih.clone());
