@@ -90,28 +90,14 @@ async function unzip(buf) {
   if (eocd < 0) throw new Error('not a zip file');
   const dv = new DataView(u8.buffer, u8.byteOffset);
   const count = dv.getUint16(eocd + 10, true);
-  let off = dv.getUint32(eocd + 16, true);
-  const entries = [];
-  for (let n = 0; n < count; n++) {
-    if (dv.getUint32(off, true) !== 0x04034b50) throw new Error('bad zip entry');
-    const method = dv.getUint16(off + 8, true);
-    const csize = dv.getUint32(off + 18, true);
-    const usize = dv.getUint32(off + 22, true);
-    const nlen = dv.getUint16(off + 26, true);
-    const elen = dv.getUint16(off + 28, true);
-    const name = td.decode(u8.subarray(off + 30, off + 30 + nlen));
-    const dataOff = off + 30 + nlen + elen;
-    entries.push({ name, method, csize, usize, dataOff });
-    // advance via central directory is safer; use local header length guess:
-    off = dataOff + csize;
-  }
-  // Re-parse through the central directory for exact offsets
+  // walk the central directory for exact entry offsets
   let cd = dv.getUint32(eocd + 16, true);
   const files = [];
   for (let n = 0; n < count; n++) {
     if (dv.getUint32(cd, true) !== 0x02014b50) break;
     const method = dv.getUint16(cd + 10, true);
     const csize = dv.getUint32(cd + 20, true);
+    const usize = dv.getUint32(cd + 24, true);
     const nlen = dv.getUint16(cd + 28, true);
     const elen = dv.getUint16(cd + 30, true);
     const clen = dv.getUint16(cd + 32, true);
@@ -183,6 +169,10 @@ async function cacheClear() {
 // ---------------------------------------------------------------------------
 let packAudio = {};   // name -> Blob URL
 
+// debug handles (also handy for power users / tests)
+window.__unzip = unzip;
+window.__pushPack = pushPack;
+
 async function pushPack(files, label) {
   say('unpacking ' + label + ' …');
   // wait until the wasm exports actually work (instantiation finished)
@@ -253,6 +243,7 @@ async function fetchPackUrl(url, { quiet } = {}) {
 // ---------------------------------------------------------------------------
 let engineAudio = null, muted = false;
 const kmh = () => { try { return bussid_engine_kmh(); } catch { return 0; } };
+window.__kmh = kmh; // debug/testing handle
 
 function startEngine() {
   if (engineAudio) return;
@@ -292,7 +283,12 @@ const packUrl = params.get('url');
 const noCache = params.has('nocache');
 
 init().catch((err) => {
-  $('boot').innerHTML = '<div class="box">Failed to start: ' + err + '</div>';
+  // wasm-bindgen throws a benign "Using exceptions for control flow" error
+  // when main() never returns (the winit event loop is rAF-driven). The game
+  // is already running at that point; only surface real startup errors.
+  if (!/control flow/.test(String(err))) {
+    $('boot').innerHTML = '<div class="box">Failed to start: ' + err + '</div>';
+  }
 });
 
 // boot flow: ?url= pack, else cached pack — engine starts with defaults and
@@ -310,7 +306,11 @@ init().catch((err) => {
       }
     }
   } catch (e) {
-    if (packUrl) say('pack could not load: ' + e.message);
+    if (packUrl) {
+      say('pack could not load: ' + e.message);
+      $('packstatus').innerHTML = '<span class="err"></span>';
+      $('packstatus').querySelector('.err').textContent = 'pack failed: ' + e.message;
+    }
   }
 })();
 

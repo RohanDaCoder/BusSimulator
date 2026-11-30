@@ -225,28 +225,42 @@ pub fn parse_pack() -> Option<LoadedPack> {
 
 /// Binary mesh format ("BMSH" v1), little-endian:
 ///   magic u32 | version u32 | flags u32 (1=normals, 2=uvs)
-///   vertex_count u32 | index_count u32
+///   vertex_count u32 | index_count u32          <- 20-byte header
 ///   positions f32*3*N [normals f32*3*N] [uvs f32*2*N] indices u32*N
 pub fn parse_bmsh(bytes: &[u8]) -> Option<Mesh> {
-    let rd = |o: usize| -> u32 {
-        u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap())
+    let rd = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(bytes[o..o + 4].try_into().ok()?))
     };
-    if bytes.len() < 24 || rd(0) != 0x48534D42 {
+    if bytes.len() < 20 || rd(0)? != 0x48534D42 {
         return None;
     }
-    let version = rd(4);
+    let version = rd(4)?;
     if version != 1 {
         return None;
     }
-    let flags = rd(8);
-    let vertex_count = rd(12) as usize;
-    let index_count = rd(16) as usize;
+    let flags = rd(8)?;
+    let vertex_count = rd(12)? as usize;
+    let index_count = rd(16)? as usize;
+
+    // validate the payload size up front — a truncated file must never panic
+    let pos_len = vertex_count.checked_mul(3)?;
+    let mut expected = 20usize + pos_len.checked_mul(4)?;
+    if flags & 1 != 0 {
+        expected += pos_len.checked_mul(4)?;
+    }
+    if flags & 2 != 0 {
+        expected += vertex_count.checked_mul(2)?.checked_mul(4)?;
+    }
+    expected += index_count.checked_mul(4)?;
+    if bytes.len() < expected || vertex_count == 0 || index_count % 3 != 0 {
+        return None;
+    }
 
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         bevy::render::render_asset::RenderAssetUsages::default(),
     );
-    let mut o = 24usize;
+    let mut o = 20usize;
     let mut take_f32 = |n: usize, off: &mut usize| -> Vec<f32> {
         let end = *off + n * 4;
         let mut v = Vec::with_capacity(n);

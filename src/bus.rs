@@ -27,7 +27,7 @@ pub struct BusSpec {
     pub center_offset: Vec3,
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct BusState {
     pub speed: f32,       // signed m/s
     pub steer: f32,       // -1..1
@@ -41,6 +41,25 @@ pub struct BusState {
     pub distance: f32,
     pub dry_notified: bool,
     pub pending_board: u32,
+}
+
+impl Default for BusState {
+    fn default() -> Self {
+        Self {
+            speed: 0.0,
+            steer: 0.0,
+            yaw: PI, // matches the spawn rotation (facing +Z down the road)
+            fuel: 100.0,
+            money: 50_000,
+            passengers: 0,
+            next_stop: 0,
+            dwell: 0.0,
+            crashes: 0,
+            distance: 0.0,
+            dry_notified: false,
+            pending_board: 0,
+        }
+    }
 }
 
 /// Built asset handles for the current bus (dropped on pack reload).
