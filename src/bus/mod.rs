@@ -1,11 +1,10 @@
 //! The bus domain: components, physics, the plug & play bus catalog and the
-//! plugin wiring. Buses are registered in `buses/` (one file per bus) and
-//! exposed through [`BusCatalog`]; pack buses are built by `pack_bus.rs`.
+//! plugin wiring. Pack buses are built by `pack_bus.rs`.
 //!
-//! Adding a default bus = new file in `buses/` + one line in
-//! [`BusCatalog::with_builtins`].
+//! The engine ships NO buses of its own (reVC model) — the catalog exists
+//! as a plug & play registry, but every bus comes from the player's pack
+//! (built from their own XAPK with tools/bussid_pack.py).
 
-pub mod buses;
 pub mod pack_bus;
 
 use crate::prelude::*;
@@ -43,7 +42,8 @@ pub struct BusState {
     pub fuel: f32,      // 0..100
     pub money: i64,
     pub passengers: u32,
-    pub next_stop: usize,
+    /// nearest unserved halte (index into the pack's halte list)
+    pub current_target: Option<usize>,
     pub dwell: f32,     // boarding countdown
     pub crashes: u32,
     pub distance: f32,
@@ -60,7 +60,7 @@ impl Default for BusState {
             fuel: 100.0,
             money: 50_000,
             passengers: 0,
-            next_stop: 0,
+            current_target: None,
             dwell: 0.0,
             crashes: 0,
             distance: 0.0,
@@ -70,8 +70,25 @@ impl Default for BusState {
     }
 }
 
-/// Which catalog bus the player drives (`None` = first registered entry).
-/// A loaded pack always overrides this.
+/// Where the player bus spawns: the pack's own placement when available,
+/// otherwise the config fallback. Set during scene build.
+#[derive(Resource, Clone, Debug)]
+pub struct SpawnPoint {
+    pub translation: Vec3,
+    pub yaw: f32,
+}
+
+impl Default for SpawnPoint {
+    fn default() -> Self {
+        Self {
+            translation: Vec3::new(2.25, 0.0, 30.0),
+            yaw: PI,
+        }
+    }
+}
+
+/// Which catalog bus the player drives (unused while the engine ships no
+/// buses; kept as part of the plug & play catalog API).
 #[derive(Resource, Default, Debug, Clone)]
 pub struct BusSelection(pub Option<String>);
 
@@ -104,10 +121,11 @@ pub struct BusCatalog {
 }
 
 impl BusCatalog {
+    /// The engine ships no buses — every bus comes from a pack. Registering
+    /// entries here is still the plug & play integration point (e.g. for a
+    /// future built-in test chassis during development).
     pub fn with_builtins() -> Self {
-        let mut c = Self::default();
-        c.register(buses::provincial::entry()); // <-- add your bus here
-        c
+        Self::default()
     }
 
     pub fn register(&mut self, entry: BusEntry) {
@@ -124,25 +142,17 @@ impl BusCatalog {
     }
 }
 
-/// Build the player bus: pack bus when a pack with a bus is loaded,
-/// otherwise the selected (or first) catalog entry.
+/// Build the player bus: pack buses only — the engine has none of its own.
 pub fn build(ctx: &mut BusCtx, catalog: &BusCatalog, selection: &BusSelection, pack: &Option<LoadedPack>) {
     let t0 = bevy::utils::Instant::now();
     if let Some(loaded) = pack.as_ref().filter(|p| p.bus.is_some()) {
         pack_bus::build(ctx, loaded);
     } else {
-        let entry = selection
-            .0
-            .as_deref()
-            .and_then(|id| catalog.get(id))
-            .or_else(|| catalog.first());
-        match entry {
-            Some(e) => {
-                dlog!("[bus] building catalog bus '{}'", e.label);
-                (e.build)(ctx);
-            }
-            None => dlog!("[bus] empty catalog — no bus spawned!"),
-        }
+        dlog!(
+            "[bus] no bus in the pack — the engine ships no buses; \
+             build a .bspk from your own XAPK with tools/bussid_pack.py"
+        );
+        let _ = (catalog, selection); // plug & play API kept for future use
     }
     dlog!("[bus] built in {} ms", t0.elapsed().as_millis());
 }
@@ -227,7 +237,6 @@ pub fn colored(color: Option<[f32; 4]>) -> StandardMaterial {
 pub fn drive_bus(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    config: Res<GameConfig>,
     mut q: Query<(&mut Transform, &BusSpec, &Children), With<BusRoot>>,
     mut wheels: Query<(&mut Transform, &mut Wheel), Without<BusRoot>>,
     mut state: ResMut<BusState>,
@@ -281,14 +290,6 @@ pub fn drive_bus(
 
     state.steer += (steer_in - state.steer).clamp(-3.2 * dt, 3.2 * dt);
 
-    // grass off the road limits speed
-    if transform.translation.x.abs() > config.road_half + config.shoulder {
-        let gl = config.grass_limit_kmh / 3.6;
-        if state.speed > gl {
-            state.speed -= 6.0 * dt;
-        }
-    }
-
     let yaw_rate = state.steer
         * (1.35 - (state.speed.abs() / spec.max_speed) * 0.75).max(0.35)
         * (state.speed.abs() / 4.5).clamp(0.0, 1.0);
@@ -332,17 +333,17 @@ pub fn drive_bus(
     );
 }
 
-/// Snap the bus back onto the road (R key).
+/// Snap the bus back to its spawn point (R key).
 pub fn reset_bus(
-    config: Res<GameConfig>,
+    spawn: Res<SpawnPoint>,
     mut q: Query<&mut Transform, With<BusRoot>>,
     mut state: ResMut<BusState>,
 ) {
     if let Ok(mut transform) = q.get_single_mut() {
-        transform.translation = Vec3::new(config.bus_start.x, 0.0, transform.translation.z);
-        transform.rotation = Quat::from_rotation_y(PI);
+        transform.translation = Vec3::new(spawn.translation.x, 0.0, transform.translation.z);
+        transform.rotation = Quat::from_rotation_y(spawn.yaw);
         state.speed = 0.0;
-        state.yaw = PI;
+        state.yaw = spawn.yaw;
         state.steer = 0.0;
     }
 }
@@ -359,6 +360,7 @@ impl Plugin for BusPlugin {
         app.insert_resource(BusCatalog::with_builtins())
             .init_resource::<BusState>()
             .init_resource::<BusSelection>()
+            .init_resource::<SpawnPoint>()
             .add_systems(
                 Update,
                 drive_bus.run_if(in_state(GameState::Drive)).in_set(crate::state::SimSet::Drive),

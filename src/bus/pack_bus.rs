@@ -19,6 +19,16 @@ pub fn build(ctx: &mut BusCtx, loaded: &LoadedPack) {
         def.wheels.len()
     );
 
+    // spawn: the pack's own placement of a bus inside the map (mirrored like
+    // every other scene transform), else the config fallback
+    let (spawn_pos, spawn_rot) = match loaded.map.spawn.as_ref() {
+        Some(s) => (
+            Vec3::new(-s.pos[0], s.pos[1], s.pos[2]),
+            Quat::from_xyzw(s.rot[0], -s.rot[1], -s.rot[2], s.rot[3]),
+        ),
+        None => (ctx.config.bus_start, Quat::from_rotation_y(PI)),
+    };
+
     let mut root = ctx.commands.spawn((
         BusRoot,
         BusSpec {
@@ -30,8 +40,8 @@ pub fn build(ctx: &mut BusCtx, loaded: &LoadedPack) {
             center_offset: def.dims.center.into(),
         },
         Transform {
-            translation: ctx.config.bus_start,
-            rotation: Quat::from_rotation_y(PI),
+            translation: spawn_pos,
+            rotation: spawn_rot,
             ..default()
         },
         Visibility::default(),
@@ -85,7 +95,8 @@ pub fn build(ctx: &mut BusCtx, loaded: &LoadedPack) {
         }
     });
 
-    // wheels: pack definition, or estimated from the body dims
+    // wheels: pack definition (positions mirrored like all scene data),
+    // or estimated from the body dims
     if def.wheels.is_empty() {
         let wz = def.dims.length * 0.31;
         let wx = (def.dims.width * 0.5 - 0.15).max(0.8);
@@ -107,7 +118,14 @@ pub fn build(ctx: &mut BusCtx, loaded: &LoadedPack) {
         let wheels: Vec<(Vec3, f32, bool)> = def
             .wheels
             .iter()
-            .map(|w| (Vec3::from(w.pos), w.radius, w.steered))
+            .map(|w| {
+                (
+                    // Unity->engine mirror: negate X
+                    Vec3::new(-w.pos[0], w.pos[1], w.pos[2]),
+                    w.radius,
+                    w.steered,
+                )
+            })
             .collect();
         spawn_wheel_set(&mut root, ctx.meshes, ctx.materials, ctx.assets, &wheels);
     }

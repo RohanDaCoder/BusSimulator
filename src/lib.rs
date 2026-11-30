@@ -1,17 +1,18 @@
-//! Bus Simulator — Indonesian Roads (fan-made original web port).
+//! Bus Simulator Indonesia — web ENGINE (fan-made, reVC-style).
+//!
+//! The game here is ONLY an engine: it ships no maps, no buses, no
+//! vegetation and no sounds. Everything comes from the player's own
+//! `.bspk` pack (built from their own Bussid XAPK via tools/bussid_pack.py)
+//! loaded through the web UI or `?url=<pack>`.
 //!
 //! Architecture: the game is a catalog of independent Bevy plugins (see
 //! `launch()`); each domain owns its components, systems and lifecycle.
 //! Content is plug & play through registries:
-//! - [`bus::BusCatalog`] — built-in buses (`src/bus/buses/`)
-//! - [`world::default_features`] — scenery pieces (`src/world/features/`)
-//! - [`config::GameConfig`] — every tunable in one resource
+//! - [`bus::BusCatalog`] — bus registry (empty by default; packs fill it)
+//! - [`world::default_features`] — world features (sky infra + pack scene)
+//! - [`config::GameConfig`] — tunables; packs override via gameplay.json
 //!
 //! Debug mode: `?debug=1` or F3/F4 (see `debug.rs`).
-//!
-//! No copyrighted assets ship with this game. Players load their own
-//! `.bspk` asset pack (built from their own Bussid XAPK via
-//! `tools/bussid_pack.py`) through the web UI or `?url=<pack>`.
 
 pub mod assets;
 pub mod bus;
@@ -127,7 +128,7 @@ fn current_bus_name(loaded: &Option<LoadedPack>) -> String {
     loaded
         .as_ref()
         .map(|p| p.bus_name().to_string())
-        .unwrap_or_else(|| "PROVINCIAL BUS (default)".to_string())
+        .unwrap_or_else(|| "no bus — no pack loaded".to_string())
 }
 
 /// Announce the current bus to JS (called after each pack parse).
@@ -158,12 +159,12 @@ pub fn launch() {
         .insert_resource(GameConfig::default())
         .add_plugins((
             flow::FlowPlugin,      // scene lifecycle + sim set chain
-            bus::BusPlugin,       // catalog + driving physics
-            world::WorldPlugin,   // per-frame world systems (spawns via features)
-            camera::CameraPlugin, // chase/driver/cinematic
-            hud::HudPlugin,       // menu + HUD + toasts
-            input::InputPlugin,   // menu/drive keys
-            debug::DebugPlugin,   // F3 overlay + verbose logging
+            bus::BusPlugin,        // catalog + driving physics
+            world::WorldPlugin,    // pack scene systems (haltes, spbu, traffic)
+            camera::CameraPlugin,  // chase / driver / cinematic
+            hud::HudPlugin,        // menu + HUD + toasts
+            input::InputPlugin,    // menu/drive keys
+            debug::DebugPlugin,    // F3 overlay + verbose logging
         ))
         .run();
 }

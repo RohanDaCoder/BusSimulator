@@ -52,7 +52,7 @@ pub fn spawn_menu_ui(mut commands: Commands, font: Res<UiFont>) {
         ))
         .with_children(|c| {
             c.spawn(TextBundle::from_section(
-                "BUS SIMULATOR",
+                "BUS SIMULATOR — ENGINE",
                 TextStyle {
                     font: font.0.clone(),
                     font_size: 64.0,
@@ -61,7 +61,7 @@ pub fn spawn_menu_ui(mut commands: Commands, font: Res<UiFont>) {
                 },
             ));
             c.spawn(TextBundle::from_section(
-                "INDONESIAN ROADS",
+                "INDONESIA — reVC-style web engine",
                 TextStyle {
                     font: font.0.clone(),
                     font_size: 28.0,
@@ -128,7 +128,7 @@ pub fn spawn_menu_ui(mut commands: Commands, font: Res<UiFont>) {
                 ..default()
             });
             c.spawn(TextBundle::from_section(
-                "Upload your .bspk asset pack (from your own Bussid XAPK) to drive the real buses.\nFan-made original remake — no copyrighted assets are shipped.",
+                "The engine ships no content — maps, buses, vegetation, sounds, EVERYTHING\ncomes from your own .bspk pack (built from YOUR Bussid XAPK with\ntools/bussid_pack.py). Upload it above, or open the page with ?url=<pack>.",
                 TextStyle {
                     font: font.0.clone(),
                     font_size: 15.0,
@@ -288,21 +288,27 @@ pub fn spawn_hud(mut commands: Commands, font: Res<UiFont>) {
 pub fn update_menu_status(pack: Res<PackResource>, mut q: Query<&mut Text, With<PackStatusText>>) {
     let Ok(mut text) = q.get_single_mut() else { return };
     let line = match pack.0.as_ref() {
-        Some(p) => format!(
-            "ASSET PACK LOADED: {} — bus: {}",
+        Some(p) if p.can_drive() => format!(
+            "PACK LOADED: {} — {} — {} instances, {} halte, {} SPBU",
             p.manifest.name.to_uppercase(),
-            p.bus_name().to_uppercase()
+            p.bus_name().to_uppercase(),
+            p.map.instances.len(),
+            p.map.haltes.len(),
+            p.map.spbu.len()
         ),
-        None => {
-            "no asset pack — driving the default bus (upload a .bspk to use your own)".to_string()
+        Some(_) if pack.0.as_ref().map(|p| p.bus.is_none()).unwrap_or(true) => {
+            "pack loaded but has NO BUS — rebuild it with tools/bussid_pack.py".to_string()
         }
+        Some(_) => {
+            "pack loaded but has NO MAP SCENE — rebuild it with tools/bussid_pack.py 0.4+".to_string()
+        }
+        None => "no pack loaded — the engine ships no content. Load your .bspk (built from your own XAPK) above.".to_string(),
     };
     text.sections[0].value = line;
 }
 
 pub fn update_hud(
     time: Res<Time>,
-    config: Res<GameConfig>,
     pack: Res<PackResource>,
     state: Res<BusState>,
     bus_q: Query<&Transform, With<BusRoot>>,
@@ -334,25 +340,26 @@ pub fn update_hud(
         t.sections[0].value = format!("Rp {}", fmt_rp(state.money));
         t.sections[1].value = format!("\n{} penumpang", state.passengers);
     }
-    let bus_z = bus_q.get_single().map(|t| t.translation.z).unwrap_or(0.0);
+    let bus = bus_q.get_single().map(|t| t.translation).unwrap_or_default();
     if let Ok(mut t) = q_stop.get_single_mut() {
-        let stop_z = config.stop_z(state.next_stop);
-        let dist = stop_z - bus_z;
-        let name = pack
-            .0
-            .as_ref()
-            .map(|p| p.stop_name(state.next_stop))
-            .unwrap_or_else(|| format!("Halte {}", state.next_stop + 1));
+        let pack = pack.0.as_ref();
+        let haltes = pack.map(|p| p.map.haltes.as_slice()).unwrap_or(&[]);
+        let name = |i: usize| {
+            pack.map(|p| p.halte_name(i)).unwrap_or_else(|| format!("Halte {}", i + 1))
+        };
         if state.dwell > 0.0 {
             t.sections[0].value = "Menunggu penumpang naik…".into();
-        } else if dist >= 0.0 {
-            t.sections[0].value = format!("Next: {} — {} m", name, dist.round() as i32);
+        } else if let Some(target) = state.current_target {
+            if let Some(h) = haltes.get(target) {
+                let d = (Vec3::new(-h.pos[0], h.pos[1], h.pos[2]) - bus).length();
+                t.sections[0].value = format!("Next: {} — {} m", name(target), d.round() as i32);
+            } else {
+                t.sections[0].value = format!("Next: {}", name(target));
+            }
+        } else if !haltes.is_empty() {
+            t.sections[0].value = "Semua halte terlayani".into();
         } else {
-            t.sections[0].value = format!(
-                "Melewati {} — halte berikutnya {} m",
-                name,
-                (-dist).round() as i32
-            );
+            t.sections[0].value = "".into();
         }
     }
 

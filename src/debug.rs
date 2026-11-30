@@ -248,18 +248,24 @@ fn debug_tick(world: &mut World) {
     *world.resource_mut::<DebugStats>() = stats.clone();
 
     // keep the static snapshot (for bussid_debug_dump from JS) fresh
-    let cfg = world.resource::<GameConfig>();
-    let cfg_line = format!(
-        "world: {} km road ({} tiles x {} m), {} stops every {} m\nfeatures: {:?}\n",
-        cfg.world_len() / 1000.0,
-        cfg.tiles,
-        cfg.tile_len as i32,
-        cfg.stop_count,
-        cfg.stop_spacing as i32,
-        cfg.features_on()
-    );
+    let pack = world.resource::<PackResource>();
+    let pack_line = match pack.0.as_ref() {
+        Some(p) => format!(
+            "pack '{}' (format {}, unity {:?})\nmap: {} — {} instances, {} halte, {} SPBU, traffic {}, spawn {}\n",
+            p.manifest.name,
+            p.manifest.format,
+            p.manifest.unity_version,
+            p.map_name(),
+            p.map.instances.len(),
+            p.map.haltes.len(),
+            p.map.spbu.len(),
+            p.map.traffic.len(),
+            p.map.spawn.is_some()
+        ),
+        None => "no pack loaded — the engine ships no content\n".to_string(),
+    };
     if let Ok(mut s) = LAST_SNAPSHOT.lock() {
-        *s = Some((stats, cfg_line));
+        *s = Some((stats, pack_line));
     }
 }
 
@@ -273,16 +279,38 @@ fn overlay_text(world: &mut World, s: &DebugStats) -> String {
     let mode = world.resource::<CameraMode>();
 
     // copy everything out first so the resource borrows end before the query
-    let next_stop = bus.next_stop;
-    let stop_z = cfg.stop_z(next_stop);
-    let world_km = cfg.world_len() / 1000.0;
-    let stop_count = cfg.stop_count;
-    let features_on = cfg.features_on().join(" ");
+    let next_halte = bus.current_target;
+    let (fare, board_batch, start_money) = (cfg.fare, cfg.board_batch, cfg.start_money);
     let bus_name = pack
         .0
         .as_ref()
         .map(|p| p.bus_name().to_string())
-        .unwrap_or_else(|| "PROVINCIAL BUS (default)".into());
+        .unwrap_or_else(|| "no bus (no pack)".into());
+    let map_line = pack
+        .0
+        .as_ref()
+        .map(|p| {
+            format!(
+                "{} — {} inst, {} halte, {} spbu, {} traffic",
+                p.map_name(),
+                p.map.instances.len(),
+                p.map.haltes.len(),
+                p.map.spbu.len(),
+                p.map.traffic.len()
+            )
+        })
+        .unwrap_or_else(|| "no map (no pack)".into());
+    let next_halte_name = next_halte.map(|i| {
+        pack.0
+            .as_ref()
+            .map(|p| p.halte_name(i))
+            .unwrap_or_else(|| format!("Halte {}", i + 1))
+    });
+    let next_halte_pos = pack
+        .0
+        .as_ref()
+        .and_then(|p| next_halte.and_then(|i| p.halte(i)))
+        .map(|h| h.pos);
     let (speed, fuel, money, passengers, crashes, yaw) =
         (bus.speed, bus.fuel, bus.money, bus.passengers, bus.crashes, bus.yaw);
     let cam_mode = MODES[(mode.0 as usize).min(MODES.len() - 1)];
@@ -292,6 +320,9 @@ fn overlay_text(world: &mut World, s: &DebugStats) -> String {
         .get_single(world)
         .map(|tr| tr.translation)
         .unwrap_or_default();
+    let halte_dist = next_halte_pos
+        .map(|p| (Vec3::new(-p[0], p[1], p[2]) - pos).length())
+        .unwrap_or(-1.0);
 
     let mut t = String::new();
     t.push_str("BUS SIM DEBUG  (F3 overlay · F4 log · ?debug=1)\n");
@@ -310,20 +341,21 @@ fn overlay_text(world: &mut World, s: &DebugStats) -> String {
         fuel.round() as i32
     ));
     t.push_str(&format!(
-        "Rp {}   pax {}   crash {}   next stop {} ({:.0} m)\n",
+        "Rp {}   pax {}   crash {}   next halte {} ({:.0} m)\n",
         fmt_rp(money),
         passengers,
         crashes,
-        next_stop + 1,
-        stop_z - pos.z
+        next_halte_name.as_deref().unwrap_or("-"),
+        halte_dist
     ));
     t.push_str(&format!(
         "pos ({:.1}, {:.1}, {:.1})   yaw {:.2}   camera {}\n",
         pos.x, pos.y, pos.z, yaw, cam_mode
     ));
+    t.push_str(&format!("map {}\n", map_line));
     t.push_str(&format!(
-        "world {} km   stops {}   features: {}\n",
-        world_km, stop_count, features_on
+        "gameplay fare {} Rp   board {}   start {}   [pack gameplay.json]\n",
+        fare, board_batch, start_money
     ));
     t.push_str("--- log (latest 4) ---\n");
     for (ts, line) in recent_logs(4) {

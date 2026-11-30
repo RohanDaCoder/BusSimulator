@@ -1,23 +1,49 @@
 //! Global keyboard handling as a plugin: state transitions and one-shot
 //! actions. Driving input is handled in `bus::drive_bus`; audio keys (H, M)
 //! are handled by the JS audio layer in index.html.
+//!
+//! The engine is content-free: ENTER only starts a drive when the loaded
+//! pack actually carries a bus AND a map (reVC model).
 
 use crate::prelude::*;
 
-pub fn menu_keys(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<GameState>>) {
+/// Can the player drive right now? (pack with a bus + a scene)
+fn pack_ready(pack: &PackResource) -> bool {
+    pack.0.as_ref().map(|p| p.can_drive()).unwrap_or(false)
+}
+
+pub fn menu_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    pack: Res<PackResource>,
+    mut next: ResMut<NextState<GameState>>,
+) {
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
-        dlog!("[input] Enter — entering drive");
-        next.set(GameState::Drive);
+        if pack_ready(&pack) {
+            dlog!("[input] Enter — entering drive");
+            next.set(GameState::Drive);
+        } else {
+            match pack.0.as_ref() {
+                None => dlog!("[input] Enter ignored — no pack loaded (the engine ships no content)"),
+                Some(p) if !p.bus.is_some() => {
+                    dlog!("[input] Enter ignored — pack has no bus")
+                }
+                Some(_) => dlog!(
+                    "[input] Enter ignored — pack has no map scene \
+                     (rebuild the pack with tools/bussid_pack.py 0.4+)"
+                ),
+            }
+        }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn drive_keys(
     keys: Res<ButtonInput<KeyCode>>,
     mut next: ResMut<NextState<GameState>>,
     mut mode: ResMut<crate::camera::CameraMode>,
     q: Query<&mut Transform, With<BusRoot>>,
     state: ResMut<BusState>,
-    config: Res<GameConfig>,
+    spawn: Res<crate::bus::SpawnPoint>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
         dlog!("[input] Escape — back to menu");
@@ -28,8 +54,8 @@ pub fn drive_keys(
         dlog!("[input] camera -> {}", crate::camera::MODES[mode.0 as usize]);
     }
     if keys.just_pressed(KeyCode::KeyR) {
-        dlog!("[input] R — resetting bus to the road");
-        crate::bus::reset_bus(config, q, state);
+        dlog!("[input] R — resetting bus to its spawn point");
+        crate::bus::reset_bus(spawn, q, state);
     }
 }
 

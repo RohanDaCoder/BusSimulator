@@ -1,55 +1,54 @@
-//! The world domain: everything static the player drives through. Each
-//! piece (ground, road, stops, trees, traffic, mountains, sky) is a
-//! [`WorldFeature`] object in [`default_features`]; building the world =
-//! running the enabled features in order. Adding scenery = new file in
-//! `features/` + one line in [`default_features`].
+//! The world domain: everything static the player drives through, built from
+//! the pack's REAL map scene (see `features/pack_scene.rs`).
 //!
-//! Everything spawned here carries [`WorldMarker`] and its assets are
-//! tracked in [`SceneAssets`], so a pack reload can drop the whole scene
+//! The engine ships no scenery of its own (reVC model): terrain, roads,
+//! vegetation, buildings and halte positions all come from the loaded pack.
+//! Sky/light is engine infrastructure (colors taken from the pack when
+//! present). Everything spawned here carries [`WorldMarker`] and its assets
+//! are tracked in [`SceneAssets`], so a pack reload can drop the whole scene
 //! and rebuild it from scratch.
 
 pub mod features;
 
+use features::{PackSceneFeature, SkyFeature};
 use crate::prelude::*;
-use features::{GroundFeature, MountainsFeature, RoadFeature, SkyFeature, StopsFeature, TrafficFeature, TreesFeature};
+use crate::dlog;
+use std::collections::HashSet;
 
 /// Marker for everything that despawns on world rebuild / pack reload.
 #[derive(Component)]
 pub struct WorldMarker;
 
-/// Static collider (tree, shelter post): XZ circle.
+/// Static collider (tree, shelter post, building): XZ circle.
 #[derive(Component)]
 pub struct Solid {
     pub radius: f32,
 }
 
-/// A passenger waiting at a stop.
+/// A passenger waiting at a halte.
 #[derive(Component)]
 pub struct Passenger;
 
-/// One halte stop zone.
+/// One real halte stop zone, at the position the game's map places it.
 #[derive(Component)]
 pub struct StopZone {
     pub index: usize,
 }
 
-/// A moving AI traffic car.
+/// One real SPBU (fuel station) zone from the map.
+#[derive(Component)]
+pub struct RefuelZone;
+
+/// A moving AI traffic car using a pack-provided model.
 #[derive(Component)]
 pub struct TrafficCar {
     pub dir: f32,
     pub speed: f32,
 }
 
-/// Deterministic xorshift RNG so the world is identical every run.
-pub struct Rng(pub u32);
-impl Rng {
-    pub fn next_f32(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        (self.0 >> 8) as f32 / 16777216.0
-    }
-}
+/// Haltes already served this run (indexes into the pack's halte list).
+#[derive(Resource, Default, Debug)]
+pub struct ServedHaltes(pub HashSet<usize>);
 
 /// Everything a world feature receives when built.
 pub struct WorldCtx<'c, 'w, 's, 'a> {
@@ -58,10 +57,9 @@ pub struct WorldCtx<'c, 'w, 's, 'a> {
     pub materials: &'c mut Assets<StandardMaterial>,
     pub images: &'c mut Assets<Image>,
     pub config: &'c GameConfig,
-    /// Current pack (None when driving without one).
+    /// Current pack (None when no pack is loaded — nothing is built then).
     pub pack: Option<&'a LoadedPack>,
     pub assets: &'c mut SceneAssets,
-    pub rng: &'c mut Rng,
 }
 
 impl<'c, 'w, 's, 'a> WorldCtx<'c, 'w, 's, 'a> {
@@ -91,38 +89,20 @@ impl<'c, 'w, 's, 'a> WorldCtx<'c, 'w, 's, 'a> {
 
 /// One independent piece of world generation.
 pub trait WorldFeature: Send + Sync {
-    /// Registry id (debug overlay + toggles).
+    /// Registry id (debug overlay).
     fn id(&self) -> &'static str;
     /// Spawn the feature's entities/assets into the world.
     fn build(&self, ctx: &mut WorldCtx);
 }
 
 /// The registry: which world pieces exist and in which order they build.
-/// This list is the whole integration surface for new scenery.
-pub fn default_features(config: &GameConfig) -> Vec<Box<dyn WorldFeature>> {
-    let f = &config.features;
-    let mut v: Vec<Box<dyn WorldFeature>> = vec![Box::new(SkyFeature)]; // camera + light must exist
-    if f.ground {
-        v.push(Box::new(GroundFeature));
-    }
-    if f.road {
-        v.push(Box::new(RoadFeature {
-            markings: f.markings,
-        }));
-    }
-    if f.stops {
-        v.push(Box::new(StopsFeature));
-    }
-    if f.trees {
-        v.push(Box::new(TreesFeature));
-    }
-    if f.mountains {
-        v.push(Box::new(MountainsFeature));
-    }
-    if f.traffic {
-        v.push(Box::new(TrafficFeature));
-    }
-    v
+/// Engine infrastructure (sky/light/camera) always builds; the map itself
+/// only exists when the pack carries a scene.
+pub fn default_features(_config: &GameConfig) -> Vec<Box<dyn WorldFeature>> {
+    vec![
+        Box::new(SkyFeature),     // engine infrastructure (colors from the pack)
+        Box::new(PackSceneFeature), // the real map: no-op without a pack
+    ]
 }
 
 /// Run every enabled feature in registry order (debug-timed individually).
@@ -144,62 +124,6 @@ pub fn build_world(ctx: &mut WorldCtx) {
 // shared mesh helpers
 // ---------------------------------------------------------------------------
 
-/// Simple cone (base ring on XZ, apex up), with normals + UVs.
-pub fn cone_mesh(
-    meshes: &mut Assets<Mesh>,
-    radius: f32,
-    height: f32,
-    segments: usize,
-) -> Handle<Mesh> {
-    let mut m = Mesh::new(
-        bevy::render::mesh::PrimitiveTopology::TriangleList,
-        bevy::render::render_asset::RenderAssetUsages::default(),
-    );
-    let mut positions: Vec<[f32; 3]> = Vec::new();
-    let mut normals: Vec<[f32; 3]> = Vec::new();
-    let mut uvs: Vec<[f32; 2]> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    let slope = radius / height;
-    let ny = (slope * slope + 1.0).sqrt().recip();
-    let nr = ny * slope;
-    // apex
-    positions.push([0.0, height * 0.5, 0.0]);
-    normals.push([0.0, 1.0, 0.0]);
-    uvs.push([0.5, 0.0]);
-    // base ring
-    for i in 0..=segments {
-        let a = i as f32 / segments as f32 * std::f32::consts::TAU;
-        let (s, c) = a.sin_cos();
-        positions.push([c * radius, -height * 0.5, s * radius]);
-        let l = (nr * nr + ny * ny).sqrt();
-        normals.push([nr * c / l, ny / l, nr * s / l]);
-        uvs.push([i as f32 / segments as f32, 1.0]);
-    }
-    for i in 1..=segments {
-        indices.extend_from_slice(&[0u32, i as u32, i as u32 + 1]);
-    }
-    // base cap
-    let base_center = positions.len() as u32;
-    positions.push([0.0, -height * 0.5, 0.0]);
-    normals.push([0.0, -1.0, 0.0]);
-    uvs.push([0.5, 0.5]);
-    for i in 1..=segments {
-        let a = i as f32 / segments as f32 * std::f32::consts::TAU;
-        let (s, c) = a.sin_cos();
-        positions.push([c * radius, -height * 0.5, s * radius]);
-        normals.push([0.0, -1.0, 0.0]);
-        uvs.push([0.5 + 0.5 * c, 0.5 + 0.5 * s]);
-    }
-    for i in 1..=segments {
-        indices.extend_from_slice(&[base_center, base_center + i as u32 + 1, base_center + i as u32]);
-    }
-    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    m.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    m.insert_indices(bevy::render::mesh::Indices::U32(indices));
-    meshes.add(m)
-}
-
 /// Flat slab in the XZ plane (thin Cuboid — the custom quad mesh tripped a
 /// magenta fallback on some renderers, so use a proven primitive).
 pub fn slab(meshes: &mut Assets<Mesh>, w: f32, l: f32) -> Handle<Mesh> {
@@ -210,7 +134,8 @@ pub fn slab(meshes: &mut Assets<Mesh>, w: f32, l: f32) -> Handle<Mesh> {
 // per-frame systems
 // ---------------------------------------------------------------------------
 
-/// Recycle traffic cars around the player bus (SimSet::Traffic).
+/// Recycle traffic cars around the player bus (SimSet::Traffic). The models
+/// are the game's own; movement is the engine's approximation.
 pub fn update_traffic(
     time: Res<Time>,
     bus_q: Query<&Transform, With<BusRoot>>,
@@ -231,7 +156,7 @@ pub fn update_traffic(
 }
 
 /// Circle collision of the bus nose against static Solid entities
-/// (SimSet::Collisions).
+/// (SimSet::Collisions). Solids are the pack's real props/trees/buildings.
 pub fn check_collisions(
     config: Res<GameConfig>,
     bus_q: Query<(&Transform, &BusSpec), With<BusRoot>>,
@@ -269,35 +194,62 @@ pub fn check_collisions(
     }
 }
 
-/// Board passengers at the active halte stop (SimSet::Stops).
+/// Find the nearest unserved halte (the run's next stop).
+fn nearest_unserved_halte(
+    bus: &Transform,
+    haltes_q: &Query<(&StopZone, &GlobalTransform, &Children)>,
+    served: &ServedHaltes,
+) -> Option<usize> {
+    let mut best: Option<(f32, usize)> = None;
+    for (zone, gt, _) in haltes_q {
+        if served.0.contains(&zone.index) {
+            continue;
+        }
+        let d = gt.translation().distance(bus.translation);
+        if best.map(|(bd, _)| d < bd).unwrap_or(true) {
+            best = Some((d, zone.index));
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
+/// Board passengers at real halte positions; refuel at real SPBU positions
+/// (SimSet::Stops). The halte layout and stop names come straight from the
+/// game's own map — the engine decides nothing about placement.
+#[allow(clippy::too_many_arguments)]
 pub fn serve_stops(
     time: Res<Time>,
     config: Res<GameConfig>,
     pack: Res<PackResource>,
     bus_q: Query<&Transform, With<BusRoot>>,
     stops: Query<(&StopZone, &GlobalTransform, &Children)>,
+    spbu_q: Query<&GlobalTransform, (With<RefuelZone>, Without<StopZone>)>,
     mut passengers: Query<&mut Visibility, With<Passenger>>,
+    mut served: ResMut<ServedHaltes>,
     mut state: ResMut<BusState>,
     mut toasts: EventWriter<Toast>,
 ) {
     let Ok(bus) = bus_q.get_single() else { return };
     let dt = time.delta_seconds();
-    let stop_name = |i: usize| {
-        pack.0
-            .as_ref()
-            .map(|lp| lp.stop_name(i))
-            .unwrap_or_else(|| format!("Halte {}", i + 1))
+
+    // which halte is the run's current target
+    state.current_target = if state.dwell > 0.0 {
+        state.current_target
+    } else {
+        nearest_unserved_halte(bus, &stops, &served)
+    };
+    let Some(target) = state.current_target else {
+        state.dwell = 0.0;
+        return;
     };
 
     for (zone, gt, children) in &stops {
-        if zone.index != state.next_stop {
+        if zone.index != target || state.dwell > 0.0 {
             continue;
         }
-        let dz = (gt.translation().z - bus.translation.z).abs();
-        let dx = (gt.translation().x - bus.translation.x).abs();
-        let stopped = dz < 9.0 && dx < 4.5 && state.speed.abs() < 0.6;
-
-        if stopped && state.dwell <= 0.0 {
+        let d = gt.translation().distance(bus.translation);
+        let stopped = d < 9.5 && state.speed.abs() < 0.6;
+        if stopped {
             state.dwell = 1.1;
             let waiting = children
                 .iter()
@@ -305,39 +257,55 @@ pub fn serve_stops(
                 .count()
                 .max(1) as u32;
             state.pending_board = waiting;
+            dlog!("[sim] stopping at halte #{} '{}' — {} waiting", zone.index, pack.0.as_ref().map(|p| p.halte_name(zone.index)).unwrap_or_default(), waiting);
         }
-        if state.dwell > 0.0 {
-            state.dwell -= dt;
-            if state.dwell <= 0.0 {
-                let n = state.pending_board.min(config.board_batch);
-                state.passengers += n;
-                state.money += config.fare * n as i64;
-                state.fuel = 100.0;
-                state.dry_notified = false;
-                dlog!(
-                    "[sim] stop #{} served: +{} pax, +{} Rp, refuel",
-                    zone.index,
-                    n,
-                    config.fare * n as i64
-                );
-                toasts.send(Toast(format!(
-                    "+Rp {} ({} penumpang) — {}",
-                    (config.fare * n as i64),
-                    n,
-                    stop_name(zone.index)
-                )));
-                // boarded passengers disappear
+    }
+
+    if state.dwell > 0.0 {
+        state.dwell -= dt;
+        if state.dwell <= 0.0 {
+            let n = state.pending_board.min(config.board_batch);
+            state.passengers += n;
+            state.money += config.fare * n as i64;
+            let name = pack
+                .0
+                .as_ref()
+                .map(|p| p.halte_name(target))
+                .unwrap_or_else(|| format!("Halte {}", target + 1));
+            dlog!("[sim] halte #{} served: +{} pax, +{} Rp", target, n, config.fare * n as i64);
+            toasts.send(Toast(format!("+Rp {} ({} penumpang) — {}", config.fare * n as i64, n, name)));
+            // boarded passengers disappear
+            for (zone, _, children) in &stops {
+                if zone.index != target {
+                    continue;
+                }
                 for c in children.iter() {
                     if let Ok(mut v) = passengers.get_mut(*c) {
                         *v = Visibility::Hidden;
                     }
                 }
-                state.next_stop += 1;
-                if state.next_stop >= config.stop_count {
-                    state.next_stop = 0;
-                    dlog!("[sim] all stops served — route restarted");
-                    toasts.send(Toast("Semua halte terlayani! Rute dimulai ulang.".into()));
-                }
+            }
+            served.0.insert(target);
+            if served.0.len() >= pack.0.as_ref().map(|p| p.map.haltes.len()).unwrap_or(0).max(1) {
+                toasts.send(Toast("Semua halte terlayani! Rute dimulai ulang.".into()));
+                served.0.clear();
+                dlog!("[sim] all haltes served — route restarted");
+            }
+            state.current_target = None;
+        }
+    }
+
+    // refuel at a real SPBU when stopped on one
+    for gt in &spbu_q {
+        let d = gt.translation().distance(bus.translation);
+        if d < 8.0 && state.speed.abs() < 0.6 && state.fuel < 99.0 {
+            let cost = config.spbu_refill_cost;
+            if state.money >= cost {
+                state.money -= cost;
+                state.fuel = 100.0;
+                state.dry_notified = false;
+                dlog!("[sim] refuelled at SPBU for {} Rp", cost);
+                toasts.send(Toast(format!("Isi bensin penuh — Rp {}", cost)));
             }
         }
     }
@@ -353,14 +321,15 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (
-                update_traffic.in_set(crate::state::SimSet::Traffic),
-                check_collisions.in_set(crate::state::SimSet::Collisions),
-                serve_stops.in_set(crate::state::SimSet::Stops),
-            )
-                .run_if(in_state(GameState::Drive)),
-        );
+        app.init_resource::<ServedHaltes>()
+            .add_systems(
+                Update,
+                (
+                    update_traffic.in_set(crate::state::SimSet::Traffic),
+                    check_collisions.in_set(crate::state::SimSet::Collisions),
+                    serve_stops.in_set(crate::state::SimSet::Stops),
+                )
+                    .run_if(in_state(GameState::Drive)),
+            );
     }
 }

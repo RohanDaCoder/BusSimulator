@@ -1,19 +1,9 @@
-//! World features — one self-contained file per scenery piece. Each
-//! implements `WorldFeature` (see `super`); register in
-//! `default_features()`.
+//! World features. `sky` is engine infrastructure (camera + light, colors
+//! from the pack); `pack_scene` is the real map from the pack. The engine
+//! deliberately contains no procedural scenery of its own.
 
-pub mod ground;
-pub mod mountains;
-pub mod road;
+pub mod pack_scene;
 pub mod sky;
-pub mod stops;
-pub mod traffic;
-pub mod trees;
 
-pub use ground::*;
-pub use mountains::*;
-pub use road::*;
+pub use pack_scene::*;
 pub use sky::*;
-pub use stops::*;
-pub use traffic::*;
-pub use trees::*;
