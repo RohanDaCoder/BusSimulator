@@ -1,7 +1,7 @@
-//! Camera rig: chase / driver / cinematic modes, keyboard cycle (C).
+//! Camera rig as a plugin: chase / driver / cinematic modes, cycle with C.
+//! The camera entity itself is spawned by the `sky` world feature.
 
-use crate::bus::BusRoot;
-use bevy::prelude::*;
+use crate::prelude::*;
 
 #[derive(Resource, Default, Clone, Copy)]
 pub struct CameraMode(pub u8);
@@ -14,7 +14,7 @@ pub struct GameCamera;
 pub fn update_camera(
     time: Res<Time>,
     mode: Res<CameraMode>,
-    bus_q: Query<(&Transform, &crate::bus::BusSpec), With<BusRoot>>,
+    bus_q: Query<(&Transform, &BusSpec), With<BusRoot>>,
     mut cam_q: Query<(&mut Transform, &mut Projection), (With<GameCamera>, Without<BusRoot>)>,
 ) {
     let Ok((bus_t, spec)) = bus_q.get_single() else { return };
@@ -57,5 +57,18 @@ pub fn update_camera(
 
     if let Projection::Perspective(ref mut persp) = *proj {
         persp.fov = 60.0_f32.to_radians();
+    }
+}
+
+pub struct CameraPlugin;
+
+impl Plugin for CameraPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<CameraMode>().add_systems(
+            Update,
+            update_camera
+                .run_if(in_state(GameState::Drive))
+                .in_set(crate::state::SimSet::Camera),
+        );
     }
 }

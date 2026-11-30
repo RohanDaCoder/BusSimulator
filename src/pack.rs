@@ -13,12 +13,13 @@
 //! No copyrighted data ships with the game: everything visual is either
 //! procedurally generated or comes from the player's own uploaded pack.
 
+use crate::dlog;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::texture::{CompressedImageFormats, Image, ImageType};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::Mutex;
 
 /// Files pushed from JS before `main()` runs or during the menu.
@@ -187,14 +188,24 @@ impl LoadedPack {
     }
 }
 
-/// Parse the pushed files into a LoadedPack (invalid data → None-ish partial).
+/// Parse the pushed files into a LoadedPack (invalid data → None-ish
+/// partial). Every step is debug-logged so bad packs are easy to trace.
 pub fn parse_pack() -> Option<LoadedPack> {
+    let t0 = bevy::utils::Instant::now();
     let files = PACK_FILES.lock().ok()?.clone()?;
+    dlog!("[pack] parsing {} pushed files", files.len());
     let files_map: HashMap<String, Vec<u8>> = files.into_iter().collect();
     let manifest: PackManifest = serde_json::from_slice(
         files_map.get("manifest.json")?.as_slice(),
     )
     .ok()?;
+    dlog!(
+        "[pack] manifest ok: '{}' (format {}, buses {:?}, created {:?})",
+        manifest.name,
+        manifest.format,
+        manifest.buses,
+        manifest.created
+    );
 
     let map = manifest.map.clone().unwrap_or(PackMap {
         name: default_map_name(),
@@ -209,18 +220,49 @@ pub fn parse_pack() -> Option<LoadedPack> {
     let bus = manifest.buses.first().and_then(|id| {
         let bus_json = files_map.get(&format!("buses/{id}/bus.json"))?;
         let parts_json = files_map.get(&format!("buses/{id}/parts.json"))?;
-        Some(LoadedBus {
-            def: serde_json::from_slice(bus_json.as_slice()).ok()?,
-            parts: serde_json::from_slice(parts_json.as_slice()).ok()?,
-        })
+        let def: BusDef = serde_json::from_slice(bus_json.as_slice()).ok()?;
+        let parts: Vec<PartDef> = serde_json::from_slice(parts_json.as_slice()).ok()?;
+        dlog!(
+            "[pack] bus '{}/{}': {} parts, {} wheels, {}x{}x{} m, {} km/h",
+            id,
+            def.name,
+            parts.len(),
+            def.wheels.len(),
+            def.dims.length,
+            def.dims.width,
+            def.dims.height,
+            def.max_speed_kmh
+        );
+        Some(LoadedBus { def, parts })
     });
+    if bus.is_none() {
+        dlog!("[pack] no bus in pack — the catalog default will be built");
+    }
+    dlog!(
+        "[pack] map '{}': {} stop names, {} tree defs, road_tex {:?}, grass_tex {:?}, sky {:?}",
+        map.name,
+        map.stop_names.len(),
+        map.trees.len(),
+        map.road_texture,
+        map.grass_texture,
+        map.sky_color
+    );
+    if let Some(a) = &manifest.audio {
+        dlog!(
+            "[pack] audio: horn {:?}, engine {:?}",
+            a.horn,
+            a.engine
+        );
+    }
 
-    Some(LoadedPack {
+    let out = Some(LoadedPack {
         manifest,
         bus,
         map,
         files: files_map,
-    })
+    });
+    dlog!("[pack] parsed in {} ms", t0.elapsed().as_millis());
+    out
 }
 
 /// Binary mesh format ("BMSH" v1), little-endian:
@@ -261,7 +303,7 @@ pub fn parse_bmsh(bytes: &[u8]) -> Option<Mesh> {
         bevy::render::render_asset::RenderAssetUsages::default(),
     );
     let mut o = 20usize;
-    let mut take_f32 = |n: usize, off: &mut usize| -> Vec<f32> {
+    let take_f32 = |n: usize, off: &mut usize| -> Vec<f32> {
         let end = *off + n * 4;
         let mut v = Vec::with_capacity(n);
         let mut i = *off;

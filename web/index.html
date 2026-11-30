@@ -41,6 +41,11 @@
 </head>
 <body>
 
+<script>
+  // set before any module runs so wasm main() can pick it up (?debug=1)
+  window.__BUSDEBUG1 = new URLSearchParams(location.search).has('debug');
+</script>
+
 <div id="boot">
   <div class="box">
     <div id="bootmsg">Loading bus simulator&hellip;</div>
@@ -69,12 +74,50 @@
 import init, {
   bussid_pack_file, bussid_pack_clear, bussid_pack_apply,
   bussid_engine_kmh, bussid_state, bussid_bus_name,
+  bussid_debug_set, bussid_debug_overlay, bussid_debug_dump,
 } from './bussid.js';
 
 const $ = (id) => document.getElementById(id);
 const bootStatus = $('bootstatus');
 const say = (t) => { bootStatus.textContent = t; };
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// ---------------------------------------------------------------------------
+// debug mode (?debug=1) — verbose JS-side logging + wasm debug bridge
+// ---------------------------------------------------------------------------
+const debugMode = new URLSearchParams(location.search).has('debug');
+const dbg = (...a) => { if (debugMode) console.log('%c[debug:js]', 'color:#7fd1ff', ...a); };
+
+if (debugMode) {
+  console.log('%c=== BUS SIMULATOR DEBUG MODE ===', 'color:#ffd75e;font-weight:bold');
+  console.log('UA', navigator.userAgent);
+  console.log('viewport', innerWidth + 'x' + innerHeight, 'dpr', devicePixelRatio,
+              'cores', navigator.hardwareConcurrency || '?');
+  console.log('DecompressionStream', typeof DecompressionStream,
+              '| IndexedDB', !!indexedDB, '| WebAudio', !!(window.AudioContext || window.webkitAudioContext));
+}
+
+// push the flag into wasm once its exports are callable (idempotent)
+const syncWasmDebug = () => {
+  const t0 = performance.now();
+  const retry = () => {
+    try { bussid_debug_set(true); dbg('wasm debug set, retries took', (performance.now() - t0).toFixed(0) + 'ms'); }
+    catch { setTimeout(retry, 150); }
+  };
+  retry();
+};
+if (debugMode) syncWasmDebug();
+
+// runtime handle: window.__BUSDEBUG.on() / .off() / .dump() / .stats()
+window.__BUSDEBUG = {
+  on: () => { bussid_debug_set(true); bussid_debug_overlay(true); console.log('[debug] verbose logging + overlay ON'); },
+  off: () => { bussid_debug_set(false); bussid_debug_overlay(false); console.log('[debug] debug OFF'); },
+  overlay: (v) => bussid_debug_overlay(v !== false),
+  dump: () => { const d = bussid_debug_dump(); console.log(d); return d; },
+  kmh: () => { try { return bussid_engine_kmh(); } catch { return 0; } },
+  state: () => { try { return bussid_state(); } catch { return -1; } },
+  bus: () => { try { return bussid_bus_name(); } catch { return '?'; } },
+};
 
 // ---------------------------------------------------------------------------
 // minimal ZIP reader (store + deflate via DecompressionStream) — no deps
@@ -90,6 +133,8 @@ async function unzip(buf) {
   if (eocd < 0) throw new Error('not a zip file');
   const dv = new DataView(u8.buffer, u8.byteOffset);
   const count = dv.getUint16(eocd + 10, true);
+  dbg('zip: eocd @', eocd, '/', u8.length, 'bytes,', count, 'entries');
+  const t0 = performance.now();
   // walk the central directory for exact entry offsets
   let cd = dv.getUint32(eocd + 16, true);
   const files = [];
@@ -108,11 +153,14 @@ async function unzip(buf) {
     const lelen = dv.getUint16(lho + 28, true);
     const start = lho + 30 + lnlen + lelen;
     let data = u8.subarray(start, start + csize);
+    const t1 = performance.now();
     if (method === 8) data = await inflate(data, usize);
     else if (method !== 0) throw new Error('unsupported compression for ' + name);
+    dbg('zip entry', name, csize, '->', data.length, 'bytes', (performance.now() - t1).toFixed(1) + 'ms');
     if (!name.endsWith('/')) files.push([name, data]);
     cd += 46 + nlen + elen + clen;
   }
+  dbg('zip: done,', files.length, 'files in', (performance.now() - t0).toFixed(0) + 'ms');
   return files;
 }
 
@@ -147,12 +195,14 @@ async function cacheGet() {
 }
 async function cachePut(name, bytes) {
   try {
+    const buf = bytes instanceof ArrayBuffer ? bytes : bytes.buffer; // normalize
     const db = await idb();
     await new Promise((res, rej) => {
-      const t = db.transaction('packs', 'readwrite').objectStore('packs').put({ name, bytes }, 'bspk');
+      const t = db.transaction('packs', 'readwrite').objectStore('packs').put({ name, bytes: buf }, 'bspk');
       t.onsuccess = res; t.onerror = () => rej(t.error);
     });
-  } catch { /* private mode etc. */ }
+    dbg('idb: cached', buf.byteLength, 'bytes as', name);
+  } catch { dbg('idb: cachePut failed (private mode?)'); }
 }
 async function cacheClear() {
   try {
@@ -180,14 +230,18 @@ async function pushPack(files, label) {
     try { bussid_pack_clear(); break; }
     catch { if (i > 600) throw new Error('engine did not start'); await sleep(100); }
   }
+  const t0 = performance.now();
+  let audioN = 0;
   for (const [name, data] of files) {
     if (name.startsWith('audio/')) {
       const type = name.endsWith('.ogg') ? 'audio/ogg' : 'audio/wav';
       packAudio[name] = URL.createObjectURL(new Blob([data], { type }));
+      audioN++;
     }
     bussid_pack_file(name, data);
   }
-  bussid_pack_apply();
+  const n = bussid_pack_apply();
+  dbg('pushPack: pushed', files.length, 'files (' + audioN + ' audio) + apply() ->', n, 'in', (performance.now() - t0).toFixed(0) + 'ms');
   $('packstatus').textContent = 'pack loaded: ' + label + ' (' + files.length + ' files)';
   say('');
 }
@@ -207,6 +261,7 @@ async function handlePackBytes(bytes, label) {
     }
     await pushPack(files, label);
     await cachePut(label, bytes);
+    dbg('cached pack in IndexedDB as', label);
   } catch (e) {
     say('');
     $('packstatus').innerHTML = '<span class="err"></span>';
@@ -217,7 +272,9 @@ async function handlePackBytes(bytes, label) {
 
 async function fetchPackUrl(url, { quiet } = {}) {
   if (!quiet) say('downloading pack …');
+  const t0 = performance.now();
   const res = await fetch(url, { redirect: 'follow' });
+  dbg('fetch', url, '->', res.status, res.type, 'cors:', res.headers.get('access-control-allow-origin'));
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const total = +res.headers.get('content-length') || 0;
   if (res.body && res.body.getReader) {
@@ -233,6 +290,8 @@ async function fetchPackUrl(url, { quiet } = {}) {
     const buf = new Uint8Array(got);
     let o = 0;
     for (const c of chunks) { buf.set(c, o); o += c.length; }
+    dbg('fetch: done', got, 'bytes in', (performance.now() - t0).toFixed(0) + 'ms',
+        '(' + (got / 1024 / 1024 / ((performance.now() - t0) / 1000)).toFixed(1) + ' MB/s)');
     return buf.buffer;
   }
   return await res.arrayBuffer();
@@ -301,8 +360,11 @@ init().catch((err) => {
     } else if (!noCache) {
       const cached = await cacheGet();
       if (cached) {
+        dbg('idb cache hit:', cached.name, cached.bytes.byteLength, 'bytes');
         say('loading cached pack …');
-        await handlePackBytes(cached.bytes.buffer, cached.name);
+        await handlePackBytes(cached.bytes, cached.name); // already an ArrayBuffer
+      } else {
+        dbg('idb cache empty — starting with the default bus');
       }
     }
   } catch (e) {
