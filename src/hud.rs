@@ -1,10 +1,7 @@
-//! In-game UI: menu screen, driving HUD and toast messages.
+//! In-game UI as a plugin: menu screen, driving HUD, toast messages and
+//! the state-enter UI lifecycle (it owns `MenuRoot` / `HudRoot`).
 
-use crate::bus::{BusRoot, BusState};
-use crate::pack::{LoadedPack, PackResource};
-use crate::road::STOP_COUNT;
-use bevy::prelude::*;
-use bevy::text::JustifyText;
+use crate::prelude::*;
 
 /// A transient message (top center).
 #[derive(Event)]
@@ -36,7 +33,7 @@ pub struct ToastQueue {
     pub items: Vec<(String, f32)>, // (text, remaining seconds)
 }
 
-pub fn spawn_menu_ui(mut commands: Commands, font: Res<crate::UiFont>) {
+pub fn spawn_menu_ui(mut commands: Commands, font: Res<UiFont>) {
     commands
         .spawn((
             MenuRoot,
@@ -81,7 +78,7 @@ pub fn spawn_menu_ui(mut commands: Commands, font: Res<crate::UiFont>) {
                 TextBundle::from_section(
                     "checking asset pack…",
                     TextStyle {
-                    font: font.0.clone(),
+                        font: font.0.clone(),
                         font_size: 22.0,
                         color: Color::srgb(0.8, 0.95, 0.8),
                         ..default()
@@ -97,7 +94,7 @@ pub fn spawn_menu_ui(mut commands: Commands, font: Res<crate::UiFont>) {
                 TextSection::new(
                     "ENTER",
                     TextStyle {
-                    font: font.0.clone(),
+                        font: font.0.clone(),
                         color: Color::srgb(1.0, 0.85, 0.2),
                         ..default()
                     },
@@ -118,7 +115,7 @@ pub fn spawn_menu_ui(mut commands: Commands, font: Res<crate::UiFont>) {
                 },
             ));
             c.spawn(TextBundle::from_section(
-                "C camera  |  R back to road  |  M mute  |  ESC menu",
+                "C camera  |  R back to road  |  M mute  |  F3 debug  |  ESC menu",
                 TextStyle {
                     font: font.0.clone(),
                     font_size: 18.0,
@@ -148,7 +145,7 @@ pub fn despawn_ui<T: Component>(mut commands: Commands, q: Query<Entity, With<T>
     }
 }
 
-pub fn spawn_hud(mut commands: Commands, font: Res<crate::UiFont>) {
+pub fn spawn_hud(mut commands: Commands, font: Res<UiFont>) {
     commands
         .spawn((
             HudRoot,
@@ -173,24 +170,33 @@ pub fn spawn_hud(mut commands: Commands, font: Res<crate::UiFont>) {
                         ..default()
                     },
                     text: Text::from_sections(vec![
-                        TextSection::new("0", TextStyle {
-                    font: font.0.clone(),
-                            font_size: 46.0,
-                            color: Color::srgb(1.0, 1.0, 1.0),
-                            ..default()
-                        }),
-                        TextSection::new(" km/h   BBM ", TextStyle {
-                    font: font.0.clone(),
-                            font_size: 20.0,
-                            color: Color::srgb(0.8, 0.9, 1.0),
-                            ..default()
-                        }),
-                        TextSection::new("100%", TextStyle {
-                    font: font.0.clone(),
-                            font_size: 26.0,
-                            color: Color::srgb(0.4, 0.95, 0.5),
-                            ..default()
-                        }),
+                        TextSection::new(
+                            "0",
+                            TextStyle {
+                                font: font.0.clone(),
+                                font_size: 46.0,
+                                color: Color::srgb(1.0, 1.0, 1.0),
+                                ..default()
+                            },
+                        ),
+                        TextSection::new(
+                            " km/h   BBM ",
+                            TextStyle {
+                                font: font.0.clone(),
+                                font_size: 20.0,
+                                color: Color::srgb(0.8, 0.9, 1.0),
+                                ..default()
+                            },
+                        ),
+                        TextSection::new(
+                            "100%",
+                            TextStyle {
+                                font: font.0.clone(),
+                                font_size: 26.0,
+                                color: Color::srgb(0.4, 0.95, 0.5),
+                                ..default()
+                            },
+                        ),
                     ]),
                     ..default()
                 },
@@ -206,18 +212,24 @@ pub fn spawn_hud(mut commands: Commands, font: Res<crate::UiFont>) {
                         ..default()
                     },
                     text: Text::from_sections(vec![
-                        TextSection::new("Rp 0", TextStyle {
-                    font: font.0.clone(),
-                            font_size: 32.0,
-                            color: Color::srgb(1.0, 0.9, 0.3),
-                            ..default()
-                        }),
-                        TextSection::new("\n0 penumpang", TextStyle {
-                    font: font.0.clone(),
-                            font_size: 18.0,
-                            color: Color::srgb(0.85, 0.9, 1.0),
-                            ..default()
-                        }),
+                        TextSection::new(
+                            "Rp 0",
+                            TextStyle {
+                                font: font.0.clone(),
+                                font_size: 32.0,
+                                color: Color::srgb(1.0, 0.9, 0.3),
+                                ..default()
+                            },
+                        ),
+                        TextSection::new(
+                            "\n0 penumpang",
+                            TextStyle {
+                                font: font.0.clone(),
+                                font_size: 18.0,
+                                color: Color::srgb(0.85, 0.9, 1.0),
+                                ..default()
+                            },
+                        ),
                     ]),
                     ..default()
                 },
@@ -237,13 +249,13 @@ pub fn spawn_hud(mut commands: Commands, font: Res<crate::UiFont>) {
                     text: Text::from_section(
                         "",
                         TextStyle {
-                    font: font.0.clone(),
+                            font: font.0.clone(),
                             font_size: 24.0,
                             color: Color::srgb(0.9, 0.95, 1.0),
                             ..default()
                         },
                     ),
-                                        ..default()
+                    ..default()
                 },
             ));
             // toasts
@@ -261,22 +273,19 @@ pub fn spawn_hud(mut commands: Commands, font: Res<crate::UiFont>) {
                     text: Text::from_section(
                         "",
                         TextStyle {
-                    font: font.0.clone(),
+                            font: font.0.clone(),
                             font_size: 26.0,
                             color: Color::srgb(1.0, 0.95, 0.6),
                             ..default()
                         },
                     ),
-                                        ..default()
+                    ..default()
                 },
             ));
         });
 }
 
-pub fn update_menu_status(
-    pack: Res<PackResource>,
-    mut q: Query<&mut Text, With<PackStatusText>>,
-) {
+pub fn update_menu_status(pack: Res<PackResource>, mut q: Query<&mut Text, With<PackStatusText>>) {
     let Ok(mut text) = q.get_single_mut() else { return };
     let line = match pack.0.as_ref() {
         Some(p) => format!(
@@ -284,13 +293,16 @@ pub fn update_menu_status(
             p.manifest.name.to_uppercase(),
             p.bus_name().to_uppercase()
         ),
-        None => "no asset pack — driving the default bus (upload a .bspk to use your own)".to_string(),
+        None => {
+            "no asset pack — driving the default bus (upload a .bspk to use your own)".to_string()
+        }
     };
     text.sections[0].value = line;
 }
 
 pub fn update_hud(
     time: Res<Time>,
+    config: Res<GameConfig>,
     pack: Res<PackResource>,
     state: Res<BusState>,
     bus_q: Query<&Transform, With<BusRoot>>,
@@ -324,9 +336,10 @@ pub fn update_hud(
     }
     let bus_z = bus_q.get_single().map(|t| t.translation.z).unwrap_or(0.0);
     if let Ok(mut t) = q_stop.get_single_mut() {
-        let stop_z = 125.0 + state.next_stop as f32 * crate::road::STOP_SPACING;
+        let stop_z = config.stop_z(state.next_stop);
         let dist = stop_z - bus_z;
-        let name = pack.0
+        let name = pack
+            .0
             .as_ref()
             .map(|p| p.stop_name(state.next_stop))
             .unwrap_or_else(|| format!("Halte {}", state.next_stop + 1));
@@ -335,7 +348,11 @@ pub fn update_hud(
         } else if dist >= 0.0 {
             t.sections[0].value = format!("Next: {} — {} m", name, dist.round() as i32);
         } else {
-            t.sections[0].value = format!("Melewati {} — halte berikutnya {} m", name, (-dist).round() as i32);
+            t.sections[0].value = format!(
+                "Melewati {} — halte berikutnya {} m",
+                name,
+                (-dist).round() as i32
+            );
         }
     }
 
@@ -358,6 +375,7 @@ pub fn update_hud(
     }
 }
 
+/// `12.500` grouping for rupiah amounts.
 pub fn fmt_rp(v: i64) -> String {
     let mut s = String::new();
     let digits = v.to_string();
@@ -368,4 +386,58 @@ pub fn fmt_rp(v: i64) -> String {
         s.push(ch);
     }
     s
+}
+
+// ---------------------------------------------------------------------------
+// plugin
+// ---------------------------------------------------------------------------
+
+/// Owns all UI + the menu/drive UI lifecycle. Also keeps `STATE_ID` (the
+/// JS-pollable state mirror) in sync on state changes.
+pub struct HudPlugin;
+
+impl Plugin for HudPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ToastQueue>()
+            .add_event::<Toast>()
+            .add_systems(OnEnter(GameState::Menu), (enter_menu, spawn_menu_ui))
+            .add_systems(OnExit(GameState::Menu), despawn_ui::<MenuRoot>)
+            .add_systems(OnEnter(GameState::Drive), (enter_drive, spawn_hud))
+            .add_systems(OnExit(GameState::Drive), despawn_ui::<HudRoot>)
+            .add_systems(OnEnter(GameState::Reload), enter_reload)
+            .add_systems(
+                Update,
+                update_menu_status.run_if(in_state(GameState::Menu)),
+            )
+            .add_systems(
+                Update,
+                update_hud
+                    .run_if(in_state(GameState::Drive))
+                    .in_set(crate::state::SimSet::Hud),
+            );
+    }
+}
+
+fn enter_menu() {
+    crate::pack::STATE_ID.store(
+        u32::from(state_id(&GameState::Menu)),
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    dlog!("[state] -> menu");
+}
+
+fn enter_drive() {
+    crate::pack::STATE_ID.store(
+        u32::from(state_id(&GameState::Drive)),
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    dlog!("[state] -> drive");
+}
+
+fn enter_reload() {
+    crate::pack::STATE_ID.store(
+        u32::from(state_id(&GameState::Reload)),
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    dlog!("[state] -> reload (pack rebuild)");
 }
