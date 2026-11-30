@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bus Simulator — Indonesian Roads</title>
+<title>Bus Simulator Indonesia — Web Engine</title>
 <style>
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #0b1020; overflow: hidden; }
   canvas { width: 100%; height: 100%; display: block; }
@@ -56,7 +56,7 @@
 
 <div id="packbar" class="hidden">
   <span class="title">BUS SIMULATOR</span>
-  <span class="status" id="packstatus">no asset pack loaded — driving the default bus</span>
+  <span class="status" id="packstatus">no pack loaded — the engine ships no content (build your .bspk from your own XAPK)</span>
   <span class="grow"></span>
   <label class="btn" for="packfile">Load .bspk pack</label>
   <input type="file" id="packfile" accept=".bspk,.zip">
@@ -298,15 +298,24 @@ async function fetchPackUrl(url, { quiet } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// audio layer (keyboard-first, replaces bevy audio which needs native output)
+// audio layer — sounds come ONLY from the pack (the engine ships none)
 // ---------------------------------------------------------------------------
 let engineAudio = null, muted = false;
 const kmh = () => { try { return bussid_engine_kmh(); } catch { return 0; } };
 window.__kmh = kmh; // debug/testing handle
 
+// find a pack audio entry by substring ("engine" / "horn")
+const packSound = (needle) => {
+  const hit = Object.keys(packAudio).find((k) => k.toLowerCase().includes(needle));
+  return hit ? packAudio[hit] : null;
+};
+window.__packAudio = packAudio; // debug handle
+
 function startEngine() {
   if (engineAudio) return;
-  engineAudio = new Audio(packAudio['audio/engine.Bus_Modern_med_on.wav'] || 'audio/engine.wav');
+  const src = packSound('engine');
+  if (!src) return;                 // no pack, no engine sound
+  engineAudio = new Audio(src);
   engineAudio.loop = true;
   engineAudio.volume = 0.08;
   engineAudio.play().catch(() => {});
@@ -316,9 +325,12 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat || e.target.tagName === 'INPUT') return;
   startEngine();
   if (e.code === 'KeyH' && !muted) {
-    const h = new Audio(packAudio['audio/horn.OmTeloletOm.wav'] || 'audio/horn.wav');
-    h.volume = 0.85;
-    h.play().catch(() => {});
+    const src = packSound('horn');
+    if (src) {
+      const h = new Audio(src);
+      h.volume = 0.85;
+      h.play().catch(() => {});
+    }
   }
   if (e.code === 'KeyM') {
     muted = !muted;
@@ -411,7 +423,7 @@ $('urlform').addEventListener('submit', async (e) => {
 
 $('clearbtn').addEventListener('click', async () => {
   await cacheClear();
-  $('packstatus').textContent = 'cached pack cleared — reload to drive the default bus';
+  $('packstatus').textContent = 'cached pack cleared — reload to load another pack';
 });
 $('hidebtn').addEventListener('click', () => $('packbar').classList.add('hidden'));
 

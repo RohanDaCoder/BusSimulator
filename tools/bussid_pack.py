@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """bussid_pack.py — convert your own Bussid XAPK into a compact .bspk asset pack.
 
-The generated pack contains NO executable code and is meant for personal use
-with the fan-made web port of Bus Simulator Indonesia: you upload the pack in
-the browser (or link it with ?url=...) and the game uses its meshes,
-textures and sounds. Nothing copyrighted is shipped with the game itself.
+reVC-style: the web game is ONLY an engine. Everything — map/roads, buses,
+vegetation, buildings, halte positions, sounds — comes from YOUR OWN game
+copy via this pack. Nothing copyrighted is shipped with the engine.
 
 USAGE
   python3 bussid_pack.py pack <xapk|apk|folder|url> [options]
@@ -16,8 +15,16 @@ PACK COMMAND OPTIONS
   --bus NAME           bus family to extract (default: best match), use
                        --list-buses to see candidates
   --list-buses         list bus candidates found in the source and exit
-  --no-audio           skip horn/engine sound extraction
+  --list-scenes        list the game's scene (level) files and exit
+  --scene NAME         level file to extract the map from, e.g. level7
+  --all-buses          export every bus candidate (not just the best)
   --max-parts N        cap visual parts per bus (default 40)
+  --max-instances N    cap map instances, biggest first (default 8000, 0=all)
+  --no-audio           skip horn/engine sound extraction
+  --no-traffic         skip AI traffic vehicle models
+  --fare / --crash-cost / --start-money / --spbu-cost
+                       gameplay values written into gameplay.json (defaults
+                       are the engine's; set them to match your game)
 
 EXAMPLES
   python3 bussid_pack.py pack BusSimulatorIndonesia_4.7.1.xapk
@@ -153,6 +160,14 @@ def go_mesh(go):
                     return m
             except Exception:
                 return None
+    return None
+
+
+def go_mesh_pptr(go):
+    """The MeshFilter's raw m_Mesh PPtr (cheap: no mesh parsing)."""
+    for c, d in go_components(go):
+        if c.type.name == "MeshFilter" and d is not None:
+            return getattr(d, "m_Mesh", None)
     return None
 
 
@@ -412,9 +427,18 @@ def mesh_to_bmsh(mesh) -> bytes | None:
     return bytes(out)
 
 
-def texture_to_png(tex) -> bytes | None:
+def texture_to_png(tex, flip_x: bool = True) -> bytes | None:
+    """Decode a Texture2D to PNG. flip_x pre-mirrors the image because the
+    engine mirrors geometry on X (Unity left-handed -> Bevy right-handed);
+    flipping the texture keeps text and liveries readable in the engine."""
     try:
         img = tex.image if hasattr(tex, "image") else tex.read().image
+        if flip_x:
+            try:
+                from PIL import Image as PILImage
+                img = img.transpose(PILImage.FLIP_LEFT_RIGHT)
+            except Exception:
+                pass
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         return buf.getvalue()
@@ -691,6 +715,553 @@ def build_audio(env, zip_out, audio_dir) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# scene / map extraction (pack format 2) — the reVC core: the REAL map,
+# vegetation, buildings, haltes and spawn straight out of the game's own
+# Unity scene (the levelN files in assets/bin/Data).
+# ---------------------------------------------------------------------------
+
+LEVEL_FILE_RE = re.compile(r"level\d+$", re.I)
+SCENE_HINT_RE = re.compile(
+    r"halte|halter|jalan|aspalt|tol_|pohon|rumah|gunung|desa|spbu|terminal"
+    r"|terrain|tanjung|pantai|kebun|pasir|sungai| Kota|Kota_|Kab_",
+    re.I,
+)
+SOLID_NAME_RE = re.compile(
+    r"pohon|pinus|jati|palm|kelapa|near_tree|tiang|pole|pohon_|rumah|house"
+    r"|bangunan|halte|halter|tong|drum|batu|pagar|fence|wall|container",
+    re.I,
+)
+HALTE_NAME_RE = re.compile(r"halte|halter|p[ie]tin|bus.?stop|peron|pemberhentian", re.I)
+SPBU_NAME_RE = re.compile(r"spbu|pertamina|pom.?bensin|fuel|gas.?station", re.I)
+TRAFFIC_NAME_RE = re.compile(r"mobil|motor(?!cycle_|siklon)|truck|angkot|pick[-_]?up|truk", re.I)
+
+
+def objects_by_file(env) -> dict[str, list]:
+    """Bucket every object by the serialized file it lives in."""
+    out: dict[str, list] = {}
+    for o in env.objects:
+        try:
+            fname = getattr(getattr(o, "assets_file", None), "name", "") or "unknown"
+        except Exception:
+            fname = "unknown"
+        out.setdefault(fname, []).append(o)
+    return out
+
+
+def unity_version_of(env) -> str:
+    for o in env.objects:
+        try:
+            af = getattr(o, "assets_file", None)
+            v = getattr(af, "unity_version", None)
+            if v:
+                return str(v)
+        except Exception:
+            continue
+    return ""
+
+
+def find_scene_levels(env) -> dict[str, dict]:
+    """Score every levelN file so we can pick the gameplay map scene."""
+    levels: dict[str, dict] = {}
+    for fname, objs in objects_by_file(env).items():
+        if not LEVEL_FILE_RE.search(fname or ""):
+            continue
+        gos = 0
+        meshfilters = 0
+        mapish = 0
+        transforms = 0
+        for o in objs:
+            tn = o.type.name
+            if tn == "GameObject":
+                gos += 1
+            elif tn == "MeshFilter":
+                meshfilters += 1
+            elif tn == "Transform":
+                transforms += 1
+        for o in objs:
+            if o.type.name == "GameObject" and mapish < 80:
+                try:
+                    nm = o.read().m_Name or ""
+                    if SCENE_HINT_RE.search(nm):
+                        mapish += 1
+                except Exception:
+                    pass
+        levels[fname] = {
+            "objects": len(objs),
+            "gos": gos,
+            "transforms": transforms,
+            "meshfilters": meshfilters,
+            "mapish": mapish,
+            "score": mapish * 10 + meshfilters,
+        }
+    return levels
+
+
+def pick_scene_level(levels: dict[str, dict], forced: str | None) -> str | None:
+    if forced:
+        for name in levels:
+            if forced.lower() in name.lower():
+                return name
+        return None
+    if not levels:
+        return None
+    return max(levels, key=lambda k: levels[k]["score"])
+
+
+class SceneExporter:
+    """Walks one Unity level file and exports the whole visible world."""
+
+    def __init__(self, zip_out, map_dir, opts):
+        self.z = zip_out
+        self.dir = map_dir
+        self.opts = opts
+        # (fileid, path_id) -> exported info
+        self.meshes: dict = {}
+        self.n_mesh = 0
+        self.n_tex = 0
+        self.instances: list[dict] = []
+        self.haltes: list[dict] = []
+        self.spbu: list[dict] = []
+        self.traffic: list[dict] = []
+        self.spawn: dict | None = None
+        self.terrain: dict | None = None
+
+    # -- mesh / texture export with dedup ---------------------------------
+
+    def _key(self, pptr) -> tuple:
+        try:
+            return (int(getattr(pptr, "m_FileID", 0) or 0), int(pptr.path_id or 0))
+        except Exception:
+            return (0, 0)
+
+    def export_mesh(self, mesh_pptr, mats) -> dict | None:
+        """Read the referenced Mesh once, export BMSH + texture/material."""
+        key = self._key(mesh_pptr)
+        if key in self.meshes:
+            return self.meshes[key]
+        try:
+            mesh = mesh_pptr.read()
+        except Exception:
+            return None
+        if mesh is None:
+            return None
+        mesh_name = getattr(mesh, "m_Name", "") or ""
+        bmsh = mesh_to_bmsh(mesh)
+        if bmsh is None:
+            self.meshes[key] = None
+            return None
+
+        # bounds (Unity space) for solid radii / LOD stats
+        bounds = None
+        try:
+            h = MeshHandler(mesh)
+            h.process()
+            if h.m_Vertices:
+                import numpy as np
+                pos = np.asarray(h.m_Vertices, dtype="float32").reshape(-1, 3)
+                bounds = (pos.min(axis=0).tolist(), pos.max(axis=0).tolist())
+        except Exception:
+            pass
+
+        idx = self.n_mesh
+        self.n_mesh += 1
+        mesh_file = f"{self.dir}/m{idx}.bmsh"
+        self.z.writestr(mesh_file, bmsh)
+
+        tex_file = None
+        color = None
+        for mat in mats[:3]:
+            t = mat_texture(mat) if mat is not None else None
+            if t is not None:
+                png = texture_to_png(t)
+                if png is not None:
+                    tex_file = f"{self.dir}/t{self.n_tex}.png"
+                    self.n_tex += 1
+                    self.z.writestr(tex_file, png)
+                    break
+            if color is None and mat is not None:
+                color = mat_color(mat)
+
+        info = {"mesh": mesh_file, "texture": tex_file, "color": color, "bounds": bounds, "name": mesh_name}
+        self.meshes[key] = info
+        return info
+
+    # -- scene walk -------------------------------------------------------
+
+    def walk(self, env, level_name):
+        objs = objects_by_file(env).get(level_name, [])
+        transforms = {}
+        gos = {}
+        render_settings = None
+        terrain_comps = []
+        for o in objs:
+            tn = o.type.name
+            try:
+                d = o.read()
+            except Exception:
+                continue
+            if d is None:
+                continue
+            if tn == "Transform":
+                transforms[o.path_id] = d
+            elif tn == "GameObject":
+                gos[o.path_id] = d
+            elif tn == "RenderSettings":
+                render_settings = d
+            elif tn == "Terrain":
+                terrain_comps.append(d)
+
+        # scene roots: Transform with no father (or father not in this file)
+        roots = []
+        for pid, tr in transforms.items():
+            f = getattr(tr, "m_Father", None)
+            fpid = getattr(f, "path_id", 0) if f is not None else 0
+            if not fpid or fpid not in transforms:
+                roots.append(pid)
+
+        bus_re = re.compile(
+            r"bus|player|coach|otobus", re.I
+        )
+        skipped = 0
+
+        def visit(go, tf):
+            nonlocal skipped
+            tr = go_transform(go)
+            if tr is None:
+                return
+            local = transform_data(tr)
+            combined = compose(tf, local) if tf is not None else local
+            name = getattr(go, "m_Name", "") or ""
+            mptr = go_mesh_pptr(go)
+
+            if mptr is not None and mptr.path_id:
+                key = self._key(mptr)
+                info = self.meshes.get(key)
+                if info is None and key not in self.meshes:
+                    mats = go_materials(go)
+                    info = self.export_mesh(mptr, mats)
+                mesh_name = (info or {}).get("name", "")
+                if HALTE_NAME_RE.search(name) or HALTE_NAME_RE.search(mesh_name):
+                    self.haltes.append(
+                        {
+                            "name": re.sub(r"[_\-]+", " ", name or mesh_name).strip() or "Halte",
+                            "pos": [round(c, 2) for c in combined["pos"]],
+                        }
+                    )
+                if SPBU_NAME_RE.search(name) or SPBU_NAME_RE.search(mesh_name):
+                    self.spbu.append(
+                        {
+                            "name": re.sub(r"[_\-]+", " ", name or mesh_name).strip() or "SPBU",
+                            "pos": [round(c, 2) for c in combined["pos"]],
+                        }
+                    )
+
+                if info is not None and not COLLIDER_RE.search(name):
+                    solid = bool(SOLID_NAME_RE.search(name) or SOLID_NAME_RE.search(mesh_name))
+                    radius = 0.0
+                    if solid and info.get("bounds"):
+                        lo, hi = info["bounds"]
+                        sx = max(hi[0] - lo[0], 0.1) * combined["scale"][0]
+                        sz = max(hi[2] - lo[2], 0.1) * combined["scale"][2]
+                        radius = round(max(sx, sz) * 0.5, 2)
+                    self.instances.append(
+                        {
+                            "name": (name or mesh_name)[:40],
+                            "mesh": info["mesh"],
+                            "texture": info["texture"],
+                            "color": info["color"],
+                            "transform": {
+                                "pos": [round(c, 3) for c in combined["pos"]],
+                                "rot": [round(c, 4) for c in combined["rot"]],
+                                "scale": [round(c, 3) for c in combined["scale"]],
+                            },
+                            "solid": solid,
+                            "radius": radius,
+                        }
+                    )
+                    # player spawn: a bus-like GameObject sitting in the scene
+                    if self.spawn is None and bus_re.search(name):
+                        self.spawn = {
+                            "pos": [round(c, 3) for c in combined["pos"]],
+                            "rot": [round(c, 4) for c in combined["rot"]],
+                        }
+                elif info is not None:
+                    skipped += 1
+
+            for ch in tr.m_Children:
+                try:
+                    ctr = ch.read()
+                    if ctr is None:
+                        continue
+                    cgo = ctr.m_GameObject.read()
+                    if cgo is not None:
+                        visit(cgo, combined)
+                except Exception:
+                    pass
+
+        for rpid in roots:
+            try:
+                rgo = transforms[rpid].m_GameObject.read()
+                if rgo is not None:
+                    visit(rgo, None)
+            except Exception:
+                pass
+
+        # cap instances (biggest first keeps landmarks when capping)
+        max_inst = int(getattr(self.opts, "max_instances", 8000) or 0)
+        if max_inst and len(self.instances) > max_inst:
+            def extent(inst):
+                return inst.get("radius", 0.0) + (
+                    (inst["transform"]["scale"][0] + inst["transform"]["scale"][2]) / 2
+                )
+            self.instances.sort(key=lambda i: extent(i), reverse=True)
+            dropped = len(self.instances) - max_inst
+            self.instances = self.instances[:max_inst]
+            print(f"  instance cap: kept {max_inst}, dropped {dropped} (raise --max-instances)")
+
+        if render_settings is not None:
+            self.render_settings = render_settings
+        self.terrain = self.export_terrain(terrain_comps, transforms, gos)
+        return skipped
+
+    # -- terrain ----------------------------------------------------------
+
+    def export_terrain(self, terrain_comps, transforms, gos):
+        """TerrainData -> a real heightmap mesh when possible, else a ground
+        plane description (size + position + grass texture)."""
+        if not terrain_comps:
+            return None
+        try:
+            comp = terrain_comps[0]
+            td = comp.m_TerrainData.read()
+        except Exception:
+            return None
+        if td is None:
+            return None
+
+        size = getattr(td, "m_Size", None)
+        try:
+            size = (size.x, size.y, size.z) if size else None
+        except Exception:
+            size = None
+        # terrain GameObject world position
+        tpos = [0.0, 0.0, 0.0]
+        for o in gos.values():
+            try:
+                for c, d in go_components(o):
+                    if c.type.name == "Terrain" and d is not None and getattr(d, "m_TerrainData", None):
+                        tr = go_transform(o)
+                        if tr is not None:
+                            tpos = list(transform_data(tr)["pos"])
+                            break
+            except Exception:
+                pass
+            break
+
+        splat_tex = None
+        try:
+            proto = getattr(td, "m_SplatPrototypes", None)
+            if proto:
+                t = proto[0].m_Texture.read()
+                if t is not None:
+                    png = texture_to_png(t)
+                    if png is not None:
+                        splat_tex = f"{self.dir}/tterrain.png"
+                        self.z.writestr(splat_tex, png)
+        except Exception:
+            pass
+
+        heights = None
+        res = None
+        try:
+            hm = getattr(td, "m_Heightmap", None)
+            res = int(getattr(hm, "m_Resolution", 0) or 0)
+            raw = getattr(hm, "m_Heights", None)
+            if raw and res and res >= 2:
+                heights = raw
+        except Exception:
+            pass
+
+        if heights is not None and size:
+            try:
+                import numpy as np
+                data = heights if isinstance(heights, (bytes, bytearray)) else bytes(heights)
+                grid = np.frombuffer(data[: res * res * 2], dtype="<u2").astype("float32")
+                grid = grid.reshape(res, res) / 65535.0
+                # vertices in Unity space (XZ plane, Y up), then mirror X for
+                # the engine the same way mesh_to_bmsh does
+                verts = []
+                for j in range(res):
+                    for i in range(res):
+                        x = i / (res - 1) * size[0]
+                        z = j / (res - 1) * size[2]
+                        y = grid[j, i] * size[1]
+                        verts.append((-x, y, z))
+                # triangles: two per cell, winding reversed (mirror + RH)
+                idxs = []
+                for j in range(res - 1):
+                    for i in range(res - 1):
+                        a = j * res + i
+                        b = a + 1
+                        c = a + res
+                        d2 = c + 1
+                        idxs.extend((a, c, d2))
+                        idxs.extend((a, d2, b))
+                if verts and idxs:
+                    out = bytearray()
+                    flags = 0  # no normals/uvs: engine computes flat normals
+                    out += struct.pack("<IIIII", 0x48534D42, 1, flags, len(verts), len(idxs))
+                    for v in verts:
+                        out += struct.pack("<fff", *v)
+                    for ix in idxs:
+                        out += struct.pack("<I", ix)
+                    tfile = f"{self.dir}/terrain.bmsh"
+                    self.z.writestr(tfile, bytes(out))
+                    return {
+                        "mesh": tfile,
+                        "texture": splat_tex,
+                        "size": [round(c, 1) for c in size],
+                        "pos": [round(c, 1) for c in tpos],
+                    }
+            except Exception as e:
+                print(f"  terrain heightmap failed ({e}) — using ground plane")
+
+        if size:
+            return {
+                "size": [round(c, 1) for c in size],
+                "pos": [round(c, 1) for c in tpos],
+                "texture": splat_tex,
+            }
+        return None
+
+    # -- traffic (prefab cars outside the scene) ---------------------------
+
+    def export_traffic(self, env, cap=6):
+        """Find car-like prefabs in the whole env (resources/scene) for AI
+        traffic. These are models only; the engine drives them."""
+        seen = set()
+        found = 0
+        for o in env.objects:
+            if found >= cap:
+                break
+            if o.type.name != "GameObject":
+                continue
+            try:
+                go = o.read()
+            except Exception:
+                continue
+            name = getattr(go, "m_Name", "") or ""
+            if not TRAFFIC_NAME_RE.search(name):
+                continue
+            if name in seen or LIVERY_RE.search(name):
+                continue
+            seen.add(name)
+            mptr = go_mesh_pptr(go)
+            if mptr is None or not mptr.path_id:
+                continue
+            try:
+                mats = go_materials(go)
+                info = self.export_mesh(mptr, mats)
+            except Exception:
+                continue
+            if info is None:
+                continue
+            self.traffic.append(
+                {"mesh": info["mesh"], "texture": info["texture"], "color": info["color"]}
+            )
+            found += 1
+        return found
+
+
+def sky_colors_from(render_settings) -> tuple[list | None, list | None]:
+    """(sky color, ambient color) from the scene's RenderSettings."""
+    if render_settings is None:
+        return None, None
+
+    def col(obj):
+        try:
+            return [float(obj.r), float(obj.g), float(obj.b)]
+        except Exception:
+            try:
+                return [float(obj[0]), float(obj[1]), float(obj[2])]
+            except Exception:
+                return None
+
+    sky = None
+    amb = None
+    try:
+        fog = getattr(render_settings, "m_FogColor", None)
+        sky = col(fog) if fog is not None else None
+    except Exception:
+        pass
+    try:
+        a = getattr(render_settings, "m_AmbientSkyColor", None)
+        if a is None:
+            a = getattr(render_settings, "m_AmbientTrilightSky", None)
+        amb = col(a) if a is not None else None
+    except Exception:
+        pass
+    if sky is None:
+        sky = amb
+    return sky, amb
+
+
+def build_scene(env, zip_out, map_dir, opts) -> dict:
+    """Full scene extraction: returns the v2 map JSON section."""
+    levels = find_scene_levels(env)
+    if not levels:
+        print("  no levelN scene files in this source — map will be empty")
+        return {}
+    chosen = pick_scene_level(levels, getattr(opts, "scene", None))
+    if chosen is None and getattr(opts, "scene", None):
+        print(f"  scene '{opts.scene}' not found; available: {', '.join(sorted(levels))}")
+    if chosen is None:
+        chosen = max(levels, key=lambda k: levels[k]["score"])
+    if getattr(opts, "verbose_scenes", False) or True:
+        print(f"  scene levels: {', '.join(sorted(levels))}")
+        for name in sorted(levels):
+            s = levels[name]
+            star = " <- map" if name == chosen else ""
+            print(
+                f"    {name}: {s['gos']} GOs, {s['meshfilters']} meshfilters, "
+                f"{s['mapish']} map-ish names, score {s['score']}{star}"
+            )
+
+    ex = SceneExporter(zip_out, map_dir, opts)
+    skipped = ex.walk(env, chosen)
+    n_traffic = 0
+    if not getattr(opts, "no_traffic", False):
+        n_traffic = ex.export_traffic(env)
+
+    sky, ambient = sky_colors_from(getattr(ex, "render_settings", None))
+
+    map_json = {
+        "name": chosen,
+        "sky_color": sky,
+        "ambient_color": ambient,
+        "instances": ex.instances,
+        "haltes": ex.haltes,
+        "spbu": ex.spbu,
+        "terrain": ex.terrain,
+        "traffic": ex.traffic,
+        "spawn": ex.spawn,
+        "scene_stats": {
+            "meshes": ex.n_mesh,
+            "textures": ex.n_tex,
+            "skipped_colliders": skipped,
+        },
+    }
+    print(
+        f"  scene '{chosen}': {len(ex.instances)} instances "
+        f"({ex.n_mesh} meshes, {ex.n_tex} textures), "
+        f"{len(ex.haltes)} haltes, {len(ex.spbu)} SPBU, "
+        f"terrain={'mesh' if ex.terrain and ex.terrain.get('mesh') else ('plane' if ex.terrain else 'none')}, "
+        f"traffic={n_traffic}, spawn={'yes' if ex.spawn else 'no'}"
+    )
+    return map_json
+
+
+# ---------------------------------------------------------------------------
 # commands
 # ---------------------------------------------------------------------------
 
@@ -712,6 +1283,15 @@ def cmd_pack(args):
         print("bus candidates:")
         for go in collect_buses(env):
             print(f"  - {getattr(go, 'm_Name', '?')}")
+        return 0
+
+    if args.list_scenes:
+        print("scene (level) files:")
+        for name, s in sorted(find_scene_levels(env).items()):
+            print(
+                f"  {name}: {s['gos']} GOs, {s['meshfilters']} meshfilters, "
+                f"{s['mapish']} map-ish names, score {s['score']}"
+            )
         return 0
 
     # choose bus
@@ -742,17 +1322,27 @@ def cmd_pack(args):
 
     out_path = args.out or "bussid.bspk"
     with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        bus_dir = "buses/bus0"
-        info = build_bus(env, chosen, z, bus_dir, args.max_parts)
-        if info is None:
+        # -- buses (one, or all candidates with --all-buses) --
+        chosen_list = buses if getattr(args, "all_buses", False) else [chosen]
+        bus_ids = []
+        for i, b in enumerate(chosen_list):
+            bus_dir = f"buses/bus{i}"
+            info = build_bus(env, b, z, bus_dir, args.max_parts)
+            if info is None:
+                print(f"  failed to export '{getattr(b, 'm_Name', '?')}', skipping", file=sys.stderr)
+                continue
+            bus_ids.append(bus_dir)
+            print(
+                f"  bus[{i}] '{info['name']}': {info['parts']} parts, "
+                f"{info['wheels']} wheels, dims {info['dims']}"
+            )
+        if not bus_ids:
             print("failed to export bus geometry", file=sys.stderr)
             return 1
-        print(f"  bus exported: {info['parts']} parts, {info['wheels']} wheels, dims {info['dims']}")
 
-        print("extracting map textures / trees / stop names …")
-        map_json = build_map(env, z, "map")
-        print(f"  road={map_json.get('road_texture')} grass={map_json.get('grass_texture')} "
-              f"trees={len(map_json.get('trees', []))} stops={len(map_json.get('stop_names', []))}")
+        # -- the real map: the game's own scene --
+        print("extracting the map scene (terrain, roads, vegetation, haltes) …")
+        map_json = build_scene(env, z, "map", args)
 
         audio = {}
         if not args.no_audio:
@@ -760,14 +1350,26 @@ def cmd_pack(args):
             audio = build_audio(env, z, "audio")
             print(f"  audio: {audio or 'none found'}")
 
+        gameplay = {
+            "fare": args.fare,
+            "crash_cost": args.crash_cost,
+            "start_money": args.start_money,
+            "board_batch": args.board_batch,
+            "spbu_refill_cost": args.spbu_cost,
+        }
+        z.writestr("gameplay.json", json.dumps(gameplay, indent=1))
+
         manifest = {
-            "format": 1,
+            "format": 2,
             "name": f"BUSSID 4.7.1 — {bus_name}",
             "source": os.path.basename(args.input),
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "buses": ["bus0"],
+            "packer": "bussid_pack.py 0.4",
+            "unity_version": unity_version_of(env),
+            "buses": bus_ids,
             "map": map_json,
             "audio": audio,
+            "gameplay": "gameplay.json",
         }
         z.writestr("manifest.json", json.dumps(manifest, indent=1))
     size = os.path.getsize(out_path)
@@ -823,8 +1425,18 @@ def main():
     p.add_argument("-o", "--out", default="bussid.bspk")
     p.add_argument("--bus", default=None, help="bus family name to extract")
     p.add_argument("--list-buses", action="store_true")
+    p.add_argument("--list-scenes", action="store_true")
+    p.add_argument("--scene", default=None, help="level file to take the map from (e.g. level7)")
+    p.add_argument("--all-buses", action="store_true")
+    p.add_argument("--max-instances", type=int, default=8000, help="cap map instances (0 = all)")
     p.add_argument("--no-audio", action="store_true")
+    p.add_argument("--no-traffic", action="store_true")
     p.add_argument("--max-parts", type=int, default=40)
+    p.add_argument("--fare", type=int, default=3500)
+    p.add_argument("--crash-cost", type=int, default=10000)
+    p.add_argument("--start-money", type=int, default=50000)
+    p.add_argument("--board-batch", type=int, default=6)
+    p.add_argument("--spbu-cost", type=int, default=2000)
     p.set_defaults(fn=cmd_pack)
 
     p = sub.add_parser("inspect", help="list the contents of a .bspk")

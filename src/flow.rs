@@ -1,17 +1,49 @@
 //! App orchestration: the plugin that owns the scene lifecycle.
 //!
-//! - `setup` (Startup): parse the pack, build bus + world, go to menu
+//! - `setup` (Startup): parse the pack, apply its gameplay values, build the
+//!   bus + world from the pack, go to menu
 //! - `watch_reload` (Update): JS pushed new pack files → request a rebuild
 //! - `rebuild` (OnEnter(Reload)): despawn everything, rebuild from the new pack
+//!
+//! Without a pack the engine builds nothing (reVC model): no bus, no map.
 //!
 //! It also wires the ordered `SimSet` chain that the domain plugins
 //! register their per-frame systems into.
 
 use crate::prelude::*;
-use crate::world::{build_world, Rng, WorldCtx};
+use crate::world::{build_world, WorldCtx};
+
+/// Apply pack values (gameplay + spawn point) right after parsing.
+fn apply_pack_side(
+    commands: &mut Commands,
+    config: &mut GameConfig,
+    loaded: &Option<LoadedPack>,
+) {
+    let Some(pack) = loaded.as_ref() else {
+        return;
+    };
+    if let Some(g) = &pack.gameplay {
+        config.apply_pack(g);
+    }
+    if let Some(sp) = &pack.map.spawn {
+        let quat = Quat::from_xyzw(sp.rot[0], -sp.rot[1], -sp.rot[2], sp.rot[3]);
+        // yaw-only extraction (the engine flattens pitch/roll)
+        let yaw = 2.0 * quat.y.atan2(quat.w);
+        commands.insert_resource(crate::bus::SpawnPoint {
+            translation: Vec3::new(-sp.pos[0], sp.pos[1], sp.pos[2]),
+            yaw,
+        });
+    } else {
+        commands.insert_resource(crate::bus::SpawnPoint {
+            translation: config.bus_start,
+            yaw: std::f32::consts::PI,
+        });
+    }
+}
 
 /// Startup: parse the pushed pack (if any), build the bus and world from
-/// their registries and enter the menu.
+/// the pack and enter the menu.
+#[allow(clippy::type_complexity)]
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -19,7 +51,7 @@ fn setup(
     mut images: ResMut<Assets<Image>>,
     mut fonts: ResMut<Assets<bevy::text::Font>>,
     mut scene: ResMut<SceneAssets>,
-    config: Res<GameConfig>,
+    mut config: ResMut<GameConfig>,
     catalog: Res<crate::bus::BusCatalog>,
     selection: Res<crate::bus::BusSelection>,
     mut next: ResMut<NextState<GameState>>,
@@ -30,8 +62,9 @@ fn setup(
 
     let loaded = crate::pack::parse_pack();
     crate::announce_bus(&loaded);
+    apply_pack_side(&mut commands, &mut config, &loaded);
 
-    // fresh run state (money from config, full tank)
+    // fresh run state (money from the pack's gameplay when present)
     commands.insert_resource(BusState {
         money: config.start_money,
         ..default()
@@ -43,7 +76,7 @@ fn setup(
         &mut materials,
         &mut images,
         &mut scene,
-        &config,
+        &mut config,
         &catalog,
         &selection,
         &loaded,
@@ -56,6 +89,7 @@ fn setup(
 
 /// Rebuild everything from the currently pushed pack files (menu-time
 /// upload / ?url= application).
+#[allow(clippy::type_complexity)]
 fn rebuild(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -63,7 +97,7 @@ fn rebuild(
     mut images: ResMut<Assets<Image>>,
     mut fonts: ResMut<Assets<bevy::text::Font>>,
     mut scene: ResMut<SceneAssets>,
-    config: Res<GameConfig>,
+    mut config: ResMut<GameConfig>,
     catalog: Res<crate::bus::BusCatalog>,
     selection: Res<crate::bus::BusSelection>,
     world_q: Query<Entity, With<WorldMarker>>,
@@ -83,6 +117,7 @@ fn rebuild(
 
     let loaded = crate::pack::parse_pack();
     crate::announce_bus(&loaded);
+    apply_pack_side(&mut commands, &mut config, &loaded);
 
     // fresh run state for the new scene
     commands.insert_resource(BusState {
@@ -96,7 +131,7 @@ fn rebuild(
         &mut materials,
         &mut images,
         &mut scene,
-        &config,
+        &mut config,
         &catalog,
         &selection,
         &loaded,
@@ -107,8 +142,8 @@ fn rebuild(
     dlog!("[flow] rebuild done in {} ms", t0.elapsed().as_millis());
 }
 
-/// Shared by setup + rebuild: build the bus (catalog/pack) then the world
-/// features, both through their registries.
+/// Shared by setup + rebuild: build the bus then the world, both through
+/// their registries. Everything (or nothing) comes from the pack.
 #[allow(clippy::too_many_arguments)]
 fn build_scene(
     commands: &mut Commands,
@@ -131,7 +166,6 @@ fn build_scene(
     };
     crate::bus::build(&mut bus_ctx, catalog, selection, loaded);
 
-    let mut rng = Rng(0x1234_5678);
     let mut world_ctx = WorldCtx {
         commands,
         meshes,
@@ -140,7 +174,6 @@ fn build_scene(
         config,
         pack: loaded.as_ref(),
         assets: scene,
-        rng: &mut rng,
     };
     build_world(&mut world_ctx);
 }

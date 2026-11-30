@@ -1,5 +1,5 @@
-//! Sky: the game camera, ambient light and sun. The clear color doubles as
-//! the horizon; a pack's `sky_color` overrides the default.
+//! Sky: the game camera, ambient light and sun — engine infrastructure.
+//! Colors come from the pack's scene (RenderSettings) when present.
 
 use crate::world::{WorldCtx, WorldFeature};
 use crate::camera::GameCamera;
@@ -17,10 +17,15 @@ impl WorldFeature for SkyFeature {
             .pack
             .and_then(|p| p.map.sky_color)
             .unwrap_or([0.55, 0.72, 0.94]);
-        let sky_color = Color::srgb(sky[0], sky[1], sky[2]);
+        let ambient = ctx
+            .pack
+            .and_then(|p| p.map.ambient_color)
+            .unwrap_or([1.0, 0.98, 0.92]);
         if ctx.pack.and_then(|p| p.map.sky_color).is_some() {
-            dlog!("[sky] pack sky color {:?}", sky);
+            dlog!("[sky] pack sky color {:?}, ambient {:?}", sky, ambient);
         }
+        let sky_color = Color::srgb(sky[0], sky[1], sky[2]);
+        let ambient_color = Color::srgb(ambient[0].min(1.5), ambient[1].min(1.5), ambient[2].min(1.5));
 
         ctx.commands
             .spawn((
@@ -43,7 +48,7 @@ impl WorldFeature for SkyFeature {
             .insert(WorldMarker);
 
         ctx.commands.insert_resource(AmbientLight {
-            color: Color::srgb(1.0, 0.98, 0.92),
+            color: ambient_color,
             brightness: 130.0,
         });
         ctx.commands.spawn((

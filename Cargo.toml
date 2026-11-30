@@ -1,8 +1,8 @@
 [package]
 name = "bussid"
-version = "0.2.0"
+version = "0.4.0"
 edition = "2021"
-description = "Bus Simulator — Indonesian Roads (fan-made original web port). Ship no copyrighted assets; players load their own .bspk asset pack."
+description = "Bus Simulator Indonesia — web ENGINE (reVC-style: ships no content; everything comes from the player's own .bspk pack)"
 
 [dependencies]
 bevy = { version = "0.14.2", default-features = false, features = [
