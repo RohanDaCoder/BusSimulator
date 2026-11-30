@@ -24,6 +24,18 @@ textures, tree meshes, halte stop names, and the horn + engine sounds
 (OmTeloletOm included). Packs stay in the browser (IndexedDB), so you only
 upload once.
 
+## Troubleshooting / notes
+
+- The real horn/engine sounds come from the pack (`OmTeloletOm`!): press H
+  once — browsers only allow audio after your first keypress.
+- Pack unzipping is done natively in the browser (no dependencies); on very
+  slow devices the first load takes a few seconds. The pack is cached in
+  IndexedDB, so you only fetch/upload it once (`?nocache` skips the cache).
+- `?url=` needs an https:// URL whose host sends CORS headers (GitHub
+  releases/raw/pages all do). A sample pack built from the real 4.7.1 XAPK
+  is published alongside this site: `sample.bspk` — try
+  [`?url=https://rohandacoder.is-a.dev/BusSimulator/sample.bspk`](https://rohandacoder.is-a.dev/BusSimulator/?url=https%3A%2F%2Frohandacoder.is-a.dev%2FBusSimulator%2Fsample.bspk).
+
 ## Controls (keyboard first)
 
 W/S/A/D or arrows — drive · SPACE handbrake · H horn · C camera · R reset ·

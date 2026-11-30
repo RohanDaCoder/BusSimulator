@@ -154,24 +154,15 @@ pub fn build_world(
                     clear_color: ClearColorConfig::Custom(sky_color),
                     ..default()
                 },
+                // TonyMcMapface needs the `tonemapping_luts` feature (extra
+                // embedded ktx2 assets); without it every PBR fragment samples
+                // the magenta fallback texture. Plain output is fine here.
+                tonemapping: bevy::core_pipeline::tonemapping::Tonemapping::None,
                 transform: Transform::from_xyz(10.0, 40.0, -60.0)
                     .looking_at(Vec3::new(0.0, 0.0, 80.0), Vec3::Y),
                 ..default()
             },
         ))
-        .insert(if USE_FOG {
-            FogSettings {
-                color: sky_color,
-                falloff: FogFalloff::Linear { start: 250.0, end: 1000.0 },
-                ..default()
-            }
-        } else {
-            FogSettings {
-                color: Color::NONE,
-                falloff: FogFalloff::Linear { start: 1e9, end: 1e9 },
-                ..default()
-            }
-        })
         .insert(WorldMarker);
 
     commands.insert_resource(AmbientLight {
