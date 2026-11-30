@@ -39,11 +39,20 @@ pub struct StopZone {
 #[derive(Component)]
 pub struct RefuelZone;
 
-/// A moving AI traffic car using a pack-provided model.
+/// A moving AI traffic car using a pack-provided model. It lives in the
+/// bus' road frame: `along` is the signed distance ahead of the player and
+/// `lane` the lateral offset, so on a real curving map traffic follows the
+/// same road the player drives.
 #[derive(Component)]
 pub struct TrafficCar {
+    /// +1 same direction, -1 oncoming
     pub dir: f32,
+    /// cruise speed along the road (m/s)
     pub speed: f32,
+    /// lateral offset from the road center (m, right of the bus)
+    pub lane: f32,
+    /// signed distance ahead of the bus along the road (m)
+    pub along: f32,
 }
 
 /// Haltes already served this run (indexes into the pack's halte list).
@@ -65,7 +74,7 @@ pub struct WorldCtx<'c, 'w, 's, 'a> {
 impl<'c, 'w, 's, 'a> WorldCtx<'c, 'w, 's, 'a> {
     /// Pack-relative texture lookup: file bytes → decoded bevy Image.
     pub fn pack_texture(&mut self, name: &str) -> Option<Handle<Image>> {
-        let img = self.pack.and_then(|p| p.file(name)).and_then(|b| crate::pack::png_image(b))?;
+        let img = self.pack.and_then(|p| p.file(name)).and_then(|b| crate::pack::decode_image(b))?;
         let h = self.images.add(img);
         self.assets.image_handles.push(h.clone());
         Some(h)
@@ -134,24 +143,41 @@ pub fn slab(meshes: &mut Assets<Mesh>, w: f32, l: f32) -> Handle<Mesh> {
 // per-frame systems
 // ---------------------------------------------------------------------------
 
-/// Recycle traffic cars around the player bus (SimSet::Traffic). The models
-/// are the game's own; movement is the engine's approximation.
+/// Traffic cars drive in the bus' road frame (SimSet::Traffic): each holds a
+/// lane offset and an ahead/behind distance relative to the player, so on a
+/// real map they follow the same road the player drives and are recycled
+/// once they fall too far ahead or behind.
+#[allow(clippy::type_complexity)]
 pub fn update_traffic(
     time: Res<Time>,
+    state: Res<BusState>,
+    pack: Res<PackResource>,
     bus_q: Query<&Transform, With<BusRoot>>,
-    mut cars: Query<(&mut Transform, &TrafficCar), Without<BusRoot>>,
+    mut cars: Query<(&mut Transform, &mut TrafficCar), Without<BusRoot>>,
 ) {
     let Ok(bus) = bus_q.get_single() else { return };
-    let bz = bus.translation.z;
     let dt = time.delta_seconds();
-    for (mut t, car) in &mut cars {
-        t.translation.z += car.dir * car.speed * dt;
-        if t.translation.z > bz + 240.0 {
-            t.translation.z -= 480.0;
+    let fwd = bus.forward();
+    let right = bus.right();
+    let ground = |x: f32, z: f32| {
+        pack.0
+            .as_ref()
+            .and_then(|p| p.ground_height(x, z))
+            .unwrap_or(bus.translation.y)
+    };
+    for (mut t, mut car) in &mut cars {
+        let rel = car.speed * car.dir - state.speed;
+        car.along += rel * dt;
+        if car.along > 260.0 {
+            car.along -= 520.0;
+        } else if car.along < -260.0 {
+            car.along += 520.0;
         }
-        if t.translation.z < bz - 240.0 {
-            t.translation.z += 480.0;
-        }
+        let pos = bus.translation + fwd * car.along + right * car.lane;
+        let heading = if car.dir > 0.0 { fwd } else { -fwd };
+        t.translation = pos;
+        t.translation.y = ground(pos.x, pos.z) + 0.55;
+        t.rotation = Quat::from_rotation_y(heading.x.atan2(heading.z));
     }
 }
 
@@ -194,7 +220,8 @@ pub fn check_collisions(
     }
 }
 
-/// Find the nearest unserved halte (the run's next stop).
+/// Find the nearest unserved halte (the run's next stop). Distance is XZ
+/// only — real halte props sit on platforms at their own elevation.
 fn nearest_unserved_halte(
     bus: &Transform,
     haltes_q: &Query<(&StopZone, &GlobalTransform, &Children)>,
@@ -205,7 +232,9 @@ fn nearest_unserved_halte(
         if served.0.contains(&zone.index) {
             continue;
         }
-        let d = gt.translation().distance(bus.translation);
+        let dx = gt.translation().x - bus.translation.x;
+        let dz = gt.translation().z - bus.translation.z;
+        let d = (dx * dx + dz * dz).sqrt();
         if best.map(|(bd, _)| d < bd).unwrap_or(true) {
             best = Some((d, zone.index));
         }
@@ -247,7 +276,9 @@ pub fn serve_stops(
         if zone.index != target || state.dwell > 0.0 {
             continue;
         }
-        let d = gt.translation().distance(bus.translation);
+        let dx = gt.translation().x - bus.translation.x;
+        let dz = gt.translation().z - bus.translation.z;
+        let d = (dx * dx + dz * dz).sqrt();
         let stopped = d < 9.5 && state.speed.abs() < 0.6;
         if stopped {
             state.dwell = 1.1;
@@ -295,9 +326,11 @@ pub fn serve_stops(
         }
     }
 
-    // refuel at a real SPBU when stopped on one
+    // refuel at a real SPBU when stopped on one (XZ distance — same reason)
     for gt in &spbu_q {
-        let d = gt.translation().distance(bus.translation);
+        let dx = gt.translation().x - bus.translation.x;
+        let dz = gt.translation().z - bus.translation.z;
+        let d = (dx * dx + dz * dz).sqrt();
         if d < 8.0 && state.speed.abs() < 0.6 && state.fuel < 99.0 {
             let cost = config.spbu_refill_cost;
             if state.money >= cost {

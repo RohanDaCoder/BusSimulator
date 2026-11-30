@@ -16,12 +16,26 @@ pub fn menu_keys(
     keys: Res<ButtonInput<KeyCode>>,
     pack: Res<PackResource>,
     mut next: ResMut<NextState<GameState>>,
+    mut toasts: EventWriter<Toast>,
 ) {
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
         if pack_ready(&pack) {
             dlog!("[input] Enter — entering drive");
             next.set(GameState::Drive);
         } else {
+            // visible feedback, not a dead key (the menu shows this line)
+            toasts.send(Toast(match pack.0.as_ref() {
+                None => "No asset pack loaded — the engine ships no content. Build your \
+                         .bspk from YOUR OWN XAPK with tools/bussid_pack.py and load it \
+                         above."
+                    .into(),
+                Some(p) if !p.bus.is_some() => {
+                    "The pack has no bus — rebuild it with tools/bussid_pack.py.".into()
+                }
+                Some(_) => "The pack has no map scene — rebuild it with \
+                            tools/bussid_pack.py 0.5+."
+                    .into(),
+            }));
             match pack.0.as_ref() {
                 None => dlog!("[input] Enter ignored — no pack loaded (the engine ships no content)"),
                 Some(p) if !p.bus.is_some() => {

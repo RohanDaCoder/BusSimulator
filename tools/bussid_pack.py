@@ -124,6 +124,24 @@ def pick_base_apk(apks: dict[str, str]) -> tuple[str, str]:
     return name, apks[name]
 
 
+def pick_map_apk(apks: dict[str, str], forced: str | None) -> str | None:
+    """The APK holding the driving map: --map-apk, else the biggest d_<region>
+    split (the game's streamed regional maps), else 'default' (which carries
+    the prebuilt BuildPlayer-* map scenes)."""
+    if forced:
+        for name in apks:
+            if forced.lower() in name.lower():
+                return name
+        return None
+    regions = [n for n in apks if n.lower().startswith("d_")]
+    if regions:
+        return max(regions, key=lambda k: os.path.getsize(apks[k]))
+    for name in apks:
+        if name.lower() == "default":
+            return name
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Unity helpers
 # ---------------------------------------------------------------------------
@@ -183,6 +201,22 @@ def go_materials(go):
                 except Exception:
                     pass
     return mats
+
+
+def mat_texture_pptr(mat):
+    """The _MainTex texture PPtr of a material (no read — cheap dedup key)."""
+    sp = getattr(mat, "m_SavedProperties", None)
+    if not sp:
+        return None
+    try:
+        for name, tex in sp.m_TexEnvs:
+            if name == "_MainTex":
+                t = getattr(tex, "m_Texture", None)
+                if t is not None and getattr(t, "path_id", 0):
+                    return t
+    except Exception:
+        pass
+    return None
 
 
 def mat_texture(mat):
@@ -396,9 +430,25 @@ def mesh_to_bmsh(mesh) -> bytes | None:
         if not verts:
             return None
         pos = [(-v[0], v[1], v[2]) for v in verts]
-        normals = h.m_Normals
-        nrm = [(-n[0], n[1], n[2]) for n in normals] if normals else None
-        uvs = h.m_UV0
+        n = len(pos)
+        # every attribute must carry exactly n entries: Unity meshes
+        # sometimes ship fewer normals/uvs than vertices, which renders
+        # truncated in the engine. Pad with sane defaults instead.
+        normals = h.m_Normals or []
+        nrm = None
+        if normals:
+            nrm = [
+                (-normals[i][0], normals[i][1], normals[i][2]) if i < len(normals)
+                else (0.0, 1.0, 0.0)
+                for i in range(n)
+            ]
+        uv0 = h.m_UV0 or []
+        uvs = None
+        if uv0:
+            uvs = [
+                (uv0[i][0], uv0[i][1]) if i < len(uv0) else (0.5, 0.5)
+                for i in range(n)
+            ]
         tri_groups = h.get_triangles()
     except Exception:
         return None
@@ -427,30 +477,49 @@ def mesh_to_bmsh(mesh) -> bytes | None:
     return bytes(out)
 
 
-def texture_to_png(tex, flip_x: bool = True) -> bytes | None:
-    """Decode a Texture2D to PNG. flip_x pre-mirrors the image because the
-    engine mirrors geometry on X (Unity left-handed -> Bevy right-handed);
-    flipping the texture keeps text and liveries readable in the engine."""
+def texture_bytes(tex, flip_x: bool = True, max_size: int = 0, jpeg: bool = False):
+    """Decode a Texture2D and encode it for the pack. Returns (ext, data).
+    flip_x pre-mirrors the image because the engine mirrors geometry on X
+    (Unity left-handed -> Bevy right-handed) — flipping keeps text and
+    liveries readable. max_size downscales; jpeg writes opaque textures
+    3-5x smaller than PNG over the wire (the engine decodes both)."""
     try:
+        from PIL import Image as PILImage
         img = tex.image if hasattr(tex, "image") else tex.read().image
         if flip_x:
-            try:
-                from PIL import Image as PILImage
-                img = img.transpose(PILImage.FLIP_LEFT_RIGHT)
-            except Exception:
-                pass
+            img = img.transpose(PILImage.FLIP_LEFT_RIGHT)
+        if max_size and max(img.size) > max_size:
+            w, h = img.size
+            sc = max_size / max(w, h)
+            img = img.resize(
+                (max(1, round(w * sc)), max(1, round(h * sc))), PILImage.LANCZOS
+            )
         buf = io.BytesIO()
+        if jpeg and img.mode in ("RGB", "L", "P", "1", "RGBA", "LA"):
+            # flatten to RGB when there is no meaningful alpha (fully opaque
+            # "RGBA" albedos are common) — JPEG is 3-5x smaller than PNG
+            has_alpha = img.mode in ("RGBA", "LA") and img.getextrema()[-1][0] < 250
+            if not has_alpha:
+                img = img.convert("RGB")
+                img.save(buf, format="JPEG", quality=82)
+                return ".jpg", buf.getvalue()
         img.save(buf, format="PNG")
-        return buf.getvalue()
+        return ".png", buf.getvalue()
     except Exception:
         return None
+
+
+def texture_to_png(tex, flip_x: bool = True, max_size: int = 0) -> bytes | None:
+    """Legacy PNG-only wrapper (kept for terrain splats)."""
+    out = texture_bytes(tex, flip_x=flip_x, max_size=max_size, jpeg=False)
+    return out[1] if out else None
 
 
 # ---------------------------------------------------------------------------
 # bus pack building
 # ---------------------------------------------------------------------------
 
-def build_bus(env, root_go, zip_out, bus_dir, max_parts) -> dict | None:
+def build_bus(env, root_go, zip_out, bus_dir, max_parts, max_tex=512) -> dict | None:
     parts = []
     walk_parts(root_go, parts)
     # drop empty/collider parts, cap count
@@ -462,6 +531,7 @@ def build_bus(env, root_go, zip_out, bus_dir, max_parts) -> dict | None:
     bus_name = re.sub(r"[^\w\- ]", "_", bus_name).strip("_") or "bus"
     files: list[tuple[str, bytes]] = []
     part_defs = []
+    tex_cache: dict = {}
 
     for idx, p in enumerate(parts):
         bmsh = mesh_to_bmsh(p["mesh"])
@@ -473,13 +543,29 @@ def build_bus(env, root_go, zip_out, bus_dir, max_parts) -> dict | None:
         tex_file = None
         color = None
         for mat in p["mats"][:3]:
-            t = mat_texture(mat)
-            if t is not None:
-                png = texture_to_png(t)
-                if png is not None:
-                    tex_file = f"{bus_dir}/t{idx}.png"
-                    files.append((tex_file, png))
-                    break
+            if mat is None:
+                continue
+            tptr = mat_texture_pptr(mat)
+            if tptr is not None:
+                tkey = (int(getattr(tptr, "m_FileID", 0) or 0), int(tptr.path_id or 0))
+                if tkey in tex_cache:
+                    cached = tex_cache[tkey]
+                    if cached is not None:
+                        tex_file = cached
+                        break
+                else:
+                    try:
+                        t = tptr.read()
+                    except Exception:
+                        t = None
+                    out = texture_bytes(t, max_size=max_tex, jpeg=False) if t is not None else None
+                    tex_cache[tkey] = None
+                    if out is not None:
+                        ext, data = out
+                        tex_file = f"{bus_dir}/t{idx}{ext}"
+                        files.append((tex_file, data))
+                        tex_cache[tkey] = tex_file
+                        break
             if color is None:
                 color = mat_color(mat)
         part_defs.append({
@@ -732,8 +818,98 @@ SOLID_NAME_RE = re.compile(
     re.I,
 )
 HALTE_NAME_RE = re.compile(r"halte|halter|p[ie]tin|bus.?stop|peron|pemberhentian", re.I)
-SPBU_NAME_RE = re.compile(r"spbu|pertamina|pom.?bensin|fuel|gas.?station", re.I)
-TRAFFIC_NAME_RE = re.compile(r"mobil|motor(?!cycle_|siklon)|truck|angkot|pick[-_]?up|truk", re.I)
+SPBU_NAME_RE = re.compile(r"spbu|pertamina|pom.?bensin|gas.?station|_bbm_|terminal_?bbm", re.I)
+# roadside markers that trace the road network (chained into the bus route)
+ROAD_MARKER_RE = re.compile(r"RoadFence|RoadCrack|SignRute|SignPertigaan|barikade", re.I)
+# map POIs worth naming a bus stop after
+POI_NAME_RE = re.compile(
+    r"masjid|warung|pasar|terminal|rumah.?sakit|sekolah|hotel|stasiun|toko|"
+    r"bengkel|indomaret|alfamart|smp|sma|kantor|jembatan|taman|alun|wisata|"
+    r"pantai|bukit|kebun", re.I)
+# AI traffic: the game's parked car models (Xenia, Alphard …). Anchored so
+# props like Truckstation_* or WarungMotor_* never match.
+TRAFFIC_NAME_RE = re.compile(
+    r"^(xenia|alphard|avanza|innova|hiace|kijang|panther|ertiga|brio|carry|"
+    r"l300|elf|mobil|angkot|minibus|pickup|pick[-_]up)", re.I)
+
+
+def route_stops(instances, haltes, spacing=450.0, max_hop=70.0):
+    """Roadside bus stops chained along the map's own road markers (fences,
+    cracks, route signs). Bussid spawns its roadside passengers procedurally
+    along the route — this rebuilds that stop network from the map's own
+    placement data, labeling each stop with the nearest real POI.
+    Returns the game's own placed stops plus the route stops."""
+    if len(haltes) > 1:
+        return haltes
+    pts = []
+    for inst in instances:
+        nm = inst.get("name") or ""
+        if ROAD_MARKER_RE.search(nm):
+            p = inst["transform"]["pos"]
+            pts.append((p[0], p[1], p[2]))
+    if len(pts) < 8:
+        return haltes
+    # chain from the map's own placed terminal stop, or the southernmost
+    # placed road marker when the map has no fixed stops
+    if haltes:
+        s = haltes[0]["pos"]
+        pos = (s[0], s[2])
+    else:
+        south = min(pts, key=lambda p: p[2])
+        pos = (south[0], south[2])
+    remaining = set(range(len(pts)))
+    chain = []
+    while remaining:
+        best_j, best_d = None, max_hop * max_hop
+        for j in remaining:
+            dx = pts[j][0] - pos[0]
+            dz = pts[j][2] - pos[1]
+            d2 = dx * dx + dz * dz
+            if d2 < best_d:
+                best_j, best_d = j, d2
+        if best_j is None:
+            break
+        chain.append(pts[best_j])
+        pos = (pts[best_j][0], pts[best_j][2])
+        remaining.discard(best_j)
+    if len(chain) < 4:
+        return haltes
+    # a stop every `spacing` meters of route length
+    stops = []
+    acc = 0.0
+    nxt = spacing
+    last = chain[0]
+    for p in chain[1:]:
+        acc += math.hypot(p[0] - last[0], p[2] - last[2])
+        if acc >= nxt:
+            nxt += spacing
+            stops.append((p, acc))
+        last = p
+    if not stops:
+        return haltes
+    pois = [
+        (i["transform"]["pos"], re.sub(r"[_\-]+", " ", (i.get("name") or "").strip()))
+        for i in instances
+        if i.get("name") and POI_NAME_RE.search(i["name"])
+    ]
+    merged = list(haltes)
+    for (x, y, z), dist_m in stops:
+        label, best = None, 120.0 ** 2
+        for (px_, py_, pz_), nm in pois:
+            d2 = (px_ - x) ** 2 + (pz_ - z) ** 2
+            if d2 < best:
+                best, label = d2, nm
+        base = (label or "Rute").title()
+        stop = {
+            "name": f"Halte {base} Km {dist_m / 1000.0:.1f}",
+            "pos": [round(x, 2), round(y, 2), round(z, 2)],
+        }
+        if not any(
+            (h["pos"][0] - x) ** 2 + (h["pos"][2] - z) ** 2 < 25.0 ** 2
+            for h in merged
+        ):
+            merged.append(stop)
+    return merged
 
 
 def objects_by_file(env) -> dict[str, list]:
@@ -761,14 +937,14 @@ def unity_version_of(env) -> str:
 
 
 def find_scene_levels(env) -> dict[str, dict]:
-    """Score every levelN file so we can pick the gameplay map scene."""
+    """Score every serialized file as a map-scene candidate. Classic builds
+    name scenes levelN; Bussid ships them as streamed bundles (one big CAB-*
+    per region) or as prebuilt map scenes (BuildPlayer-*). Content decides,
+    not the file name."""
     levels: dict[str, dict] = {}
     for fname, objs in objects_by_file(env).items():
-        if not LEVEL_FILE_RE.search(fname or ""):
-            continue
         gos = 0
         meshfilters = 0
-        mapish = 0
         transforms = 0
         for o in objs:
             tn = o.type.name
@@ -778,6 +954,11 @@ def find_scene_levels(env) -> dict[str, dict]:
                 meshfilters += 1
             elif tn == "Transform":
                 transforms += 1
+        # a map scene has lots of transforms AND renderers; resource
+        # libraries and single prefabs do not.
+        if transforms < 100 or meshfilters < 50:
+            continue
+        mapish = 0
         for o in objs:
             if o.type.name == "GameObject" and mapish < 80:
                 try:
@@ -822,9 +1003,16 @@ class SceneExporter:
         self.instances: list[dict] = []
         self.haltes: list[dict] = []
         self.spbu: list[dict] = []
+        self.solids: list[dict] = []
         self.traffic: list[dict] = []
         self.spawn: dict | None = None
         self.terrain: dict | None = None
+        # mesh file -> (verts (N,3), tris (K,3)) in Unity space — the raw
+        # soup the ground-height grid is sampled from
+        self.mesh_files: dict = {}
+        # texture PPtr key -> exported texture file (or None when it failed):
+        # map props share a handful of textures across thousands of meshes
+        self.tex_cache: dict = {}
 
     # -- mesh / texture export with dedup ---------------------------------
 
@@ -851,15 +1039,23 @@ class SceneExporter:
             self.meshes[key] = None
             return None
 
-        # bounds (Unity space) for solid radii / LOD stats
+        # bounds (Unity space) for solid radii / LOD stats + the raw
+        # triangle soup the ground-height grid is sampled from
         bounds = None
+        tris = None
         try:
+            import numpy as np
             h = MeshHandler(mesh)
             h.process()
             if h.m_Vertices:
-                import numpy as np
                 pos = np.asarray(h.m_Vertices, dtype="float32").reshape(-1, 3)
                 bounds = (pos.min(axis=0).tolist(), pos.max(axis=0).tolist())
+                flat = []
+                for sub in h.get_triangles():
+                    for t in sub:
+                        flat.extend(t)
+                if flat:
+                    tris = (pos, np.asarray(flat, dtype="int32").reshape(-1, 3))
         except Exception:
             pass
 
@@ -871,17 +1067,41 @@ class SceneExporter:
         tex_file = None
         color = None
         for mat in mats[:3]:
-            t = mat_texture(mat) if mat is not None else None
-            if t is not None:
-                png = texture_to_png(t)
-                if png is not None:
-                    tex_file = f"{self.dir}/t{self.n_tex}.png"
-                    self.n_tex += 1
-                    self.z.writestr(tex_file, png)
-                    break
-            if color is None and mat is not None:
+            if mat is None:
+                continue
+            tptr = mat_texture_pptr(mat)
+            if tptr is not None:
+                tkey = self._key(tptr)
+                if tkey in self.tex_cache:
+                    cached = self.tex_cache[tkey]
+                    if cached is not None:
+                        tex_file = cached
+                        break
+                else:
+                    try:
+                        t = tptr.read()
+                    except Exception:
+                        t = None
+                    out = (
+                        texture_bytes(
+                            t, max_size=int(getattr(self.opts, "max_tex", 512) or 0), jpeg=True
+                        )
+                        if t is not None
+                        else None
+                    )
+                    self.tex_cache[tkey] = None
+                    if out is not None:
+                        ext, data = out
+                        tex_file = f"{self.dir}/t{self.n_tex}{ext}"
+                        self.n_tex += 1
+                        self.z.writestr(tex_file, data)
+                        self.tex_cache[tkey] = tex_file
+                        break
+            if color is None:
                 color = mat_color(mat)
 
+        if tris is not None:
+            self.mesh_files[mesh_file] = tris
         info = {"mesh": mesh_file, "texture": tex_file, "color": color, "bounds": bounds, "name": mesh_name}
         self.meshes[key] = info
         return info
@@ -919,10 +1139,46 @@ class SceneExporter:
             if not fpid or fpid not in transforms:
                 roots.append(pid)
 
-        bus_re = re.compile(
-            r"bus|player|coach|otobus", re.I
-        )
         skipped = 0
+
+        def subtree_xz_extent(tr, tf, depth=0):
+            """World XZ bbox of a transform subtree (no mesh reads — cheap)."""
+            local = transform_data(tr)
+            combined = compose(tf, local) if tf is not None else local
+            lo = [combined["pos"][0], combined["pos"][2]]
+            hi = [lo[0], lo[1]]
+            if depth < 24:
+                for ch in tr.m_Children:
+                    try:
+                        ctr = ch.read()
+                        if ctr is None:
+                            continue
+                        c2 = subtree_xz_extent(ctr, combined, depth + 1)
+                        lo = [min(lo[0], c2[0][0]), min(lo[1], c2[0][1])]
+                        hi = [max(hi[0], c2[1][0]), max(hi[1], c2[1][1])]
+                    except Exception:
+                        pass
+            return lo, hi
+
+        def is_library_root(tr):
+            """Streamed bundles ship unplaced prefab ASSETS at the origin
+            (factories, gas stations, fences …) alongside the placed map.
+            A root that sits at the world origin with a small subtree is
+            library content, not a placed prop — skip it."""
+            try:
+                p = tr.m_LocalPosition
+                if abs(p.x) > 2.0 or abs(p.z) > 2.0:
+                    return False
+                lo, hi = subtree_xz_extent(tr, None)
+                return max(hi[0] - lo[0], hi[1] - lo[1]) < 60.0
+            except Exception:
+                return False
+
+        def near(items, pos, min_d=4.0):
+            return any(
+                (x["pos"][0] - pos[0]) ** 2 + (x["pos"][2] - pos[2]) ** 2 < min_d * min_d
+                for x in items
+            )
 
         def visit(go, tf):
             nonlocal skipped
@@ -934,6 +1190,61 @@ class SceneExporter:
             name = getattr(go, "m_Name", "") or ""
             mptr = go_mesh_pptr(go)
 
+            # halte / SPBU markers: the game's own named stops. A stop is
+            # usually a prop with mesh children, so match the name wherever
+            # it appears and dedup nearby hits down to one zone.
+            if HALTE_NAME_RE.search(name) and not near(self.haltes, combined["pos"]):
+                self.haltes.append(
+                    {
+                        "name": re.sub(r"[_\-]+", " ", name).strip() or "Halte",
+                        "pos": [round(c, 2) for c in combined["pos"]],
+                    }
+                )
+            if SPBU_NAME_RE.search(name) and not near(self.spbu, combined["pos"]):
+                self.spbu.append(
+                    {
+                        "name": re.sub(r"[_\-]+", " ", name).strip() or "SPBU",
+                        "pos": [round(c, 2) for c in combined["pos"]],
+                    }
+                )
+
+            # the game's own colliders -> precise solid circles
+            for c, d in go_components(go):
+                ct = c.type.name
+                if d is None or ct not in ("BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider"):
+                    continue
+                try:
+                    off = (0.0, 0.0, 0.0)
+                    if ct == "BoxCollider":
+                        sz = d.m_Size
+                        r = max(abs(sz.x) * combined["scale"][0],
+                                abs(sz.z) * combined["scale"][2]) * 0.5
+                        ce = d.m_Center
+                        off = (ce.x * combined["scale"][0], 0.0,
+                               ce.z * combined["scale"][2])
+                    elif ct in ("SphereCollider", "CapsuleCollider"):
+                        r = float(getattr(d, "m_Radius", 1.0)) * max(
+                            combined["scale"][0], combined["scale"][2])
+                    else:  # MeshCollider: share the visual mesh bounds
+                        mp = getattr(d, "m_Mesh", None)
+                        info2 = self.meshes.get(self._key(mp)) if mp is not None else None
+                        b2 = info2.get("bounds") if info2 else None
+                        if not b2:
+                            continue
+                        lo, hi = b2
+                        r = max((hi[0] - lo[0]) * combined["scale"][0],
+                                (hi[2] - lo[2]) * combined["scale"][2]) * 0.5
+                except Exception:
+                    continue
+                if 0.05 < r < 80.0 and not near(self.solids, combined["pos"], min_d=1.5):
+                    self.solids.append(
+                        {
+                            "pos": [round(combined["pos"][k] + off[k], 2) for k in range(3)],
+                            "radius": round(r, 2),
+                        }
+                    )
+                break
+
             if mptr is not None and mptr.path_id:
                 key = self._key(mptr)
                 info = self.meshes.get(key)
@@ -941,20 +1252,6 @@ class SceneExporter:
                     mats = go_materials(go)
                     info = self.export_mesh(mptr, mats)
                 mesh_name = (info or {}).get("name", "")
-                if HALTE_NAME_RE.search(name) or HALTE_NAME_RE.search(mesh_name):
-                    self.haltes.append(
-                        {
-                            "name": re.sub(r"[_\-]+", " ", name or mesh_name).strip() or "Halte",
-                            "pos": [round(c, 2) for c in combined["pos"]],
-                        }
-                    )
-                if SPBU_NAME_RE.search(name) or SPBU_NAME_RE.search(mesh_name):
-                    self.spbu.append(
-                        {
-                            "name": re.sub(r"[_\-]+", " ", name or mesh_name).strip() or "SPBU",
-                            "pos": [round(c, 2) for c in combined["pos"]],
-                        }
-                    )
 
                 if info is not None and not COLLIDER_RE.search(name):
                     solid = bool(SOLID_NAME_RE.search(name) or SOLID_NAME_RE.search(mesh_name))
@@ -979,12 +1276,6 @@ class SceneExporter:
                             "radius": radius,
                         }
                     )
-                    # player spawn: a bus-like GameObject sitting in the scene
-                    if self.spawn is None and bus_re.search(name):
-                        self.spawn = {
-                            "pos": [round(c, 3) for c in combined["pos"]],
-                            "rot": [round(c, 4) for c in combined["rot"]],
-                        }
                 elif info is not None:
                     skipped += 1
 
@@ -1001,28 +1292,173 @@ class SceneExporter:
 
         for rpid in roots:
             try:
-                rgo = transforms[rpid].m_GameObject.read()
+                rtr = transforms[rpid]
+                rgo = rtr.m_GameObject.read()
                 if rgo is not None:
+                    if is_library_root(rtr):
+                        skipped += 1
+                        continue
                     visit(rgo, None)
             except Exception:
                 pass
-
-        # cap instances (biggest first keeps landmarks when capping)
-        max_inst = int(getattr(self.opts, "max_instances", 8000) or 0)
-        if max_inst and len(self.instances) > max_inst:
-            def extent(inst):
-                return inst.get("radius", 0.0) + (
-                    (inst["transform"]["scale"][0] + inst["transform"]["scale"][2]) / 2
-                )
-            self.instances.sort(key=lambda i: extent(i), reverse=True)
-            dropped = len(self.instances) - max_inst
-            self.instances = self.instances[:max_inst]
-            print(f"  instance cap: kept {max_inst}, dropped {dropped} (raise --max-instances)")
+        if skipped:
+            print(f"  skipped {skipped} unplaced library prefab roots at the origin")
 
         if render_settings is not None:
             self.render_settings = render_settings
         self.terrain = self.export_terrain(terrain_comps, transforms, gos)
         return skipped
+
+    # -- ground height grid --------------------------------------------------
+
+    def compute_heightmap(self, cell=8.0, margin=64.0):
+        """Sample the top surface of every instance mesh onto a regular XZ
+        grid (Unity coords) and store it as a raw u16 grid — the engine's
+        ground-following sample source. Unmeasured cells take the nearest
+        measured height."""
+        if not self.instances:
+            return None
+        try:
+            import numpy as np
+        except Exception:
+            return None
+        # grid bounds cover GEOMETRY, not just instance positions — terrain
+        # and building meshes can span far past their origin
+        extents = {
+            name: np.abs(pos).max(axis=0)
+            for name, (pos, _) in self.mesh_files.items()
+        }
+        lo0 = lo2 = float("inf")
+        hi0 = hi2 = -float("inf")
+        for inst in self.instances:
+            m = extents.get(inst["mesh"])
+            if m is None:
+                continue
+            s = np.abs(np.asarray(inst["transform"]["scale"], dtype="float64"))
+            r = float((m * s).max())
+            p = inst["transform"]["pos"]
+            lo0 = min(lo0, p[0] - r)
+            hi0 = max(hi0, p[0] + r)
+            lo2 = min(lo2, p[2] - r)
+            hi2 = max(hi2, p[2] + r)
+        x0, x1 = lo0 - margin, hi0 + margin
+        z0, z1 = lo2 - margin, hi2 + margin
+        W = int((x1 - x0) / cell) + 1
+        H = int((z1 - z0) / cell) + 1
+        if W * H > 6_000_000:  # keep the grid sane on enormous maps
+            cell = max(cell, (x1 - x0 + z1 - z0) / 2 / 2000.0)
+            W = int((x1 - x0) / cell) + 1
+            H = int((z1 - z0) / cell) + 1
+        grid = np.full((H, W), np.nan, dtype="float32")
+        cx = np.arange(W, dtype="float32") * cell + (x0 + cell * 0.5)
+        cz = np.arange(H, dtype="float32") * cell + (z0 + cell * 0.5)
+
+        n_done = 0
+        for inst in self.instances:
+            data = self.mesh_files.get(inst["mesh"])
+            if not data:
+                continue
+            pos, tri = data
+            t = inst["transform"]
+            p = np.asarray(t["pos"], dtype="float32")
+            s = np.asarray(t["scale"], dtype="float32")
+            R = np.asarray(quat_matrix(t["rot"]), dtype="float32")
+            w = (pos * s) @ R.T + p          # world verts, Unity space
+            tv = w[tri]                       # (K,3,3)
+            if not len(tv):
+                continue
+            # degenerate meshes can carry NaN/Inf vertices — drop those
+            # triangles before they poison the cell math
+            good = np.isfinite(tv).all(axis=(1, 2))
+            if not good.all():
+                tv = tv[good]
+                if not len(tv):
+                    continue
+            A, B, C = tv[:, 0], tv[:, 1], tv[:, 2]
+            i0 = np.floor((np.minimum(A[:, 0], np.minimum(B[:, 0], C[:, 0])) - x0) / cell).astype(np.int64)
+            i1 = np.ceil((np.maximum(A[:, 0], np.maximum(B[:, 0], C[:, 0])) - x0) / cell).astype(np.int64)
+            j0 = np.floor((np.minimum(A[:, 2], np.minimum(B[:, 2], C[:, 2])) - z0) / cell).astype(np.int64)
+            j1 = np.ceil((np.maximum(A[:, 2], np.maximum(B[:, 2], C[:, 2])) - z0) / cell).astype(np.int64)
+            np.clip(i0, 0, W - 1, out=i0)
+            np.clip(i1, 0, W - 1, out=i1)
+            np.clip(j0, 0, H - 1, out=j0)
+            np.clip(j1, 0, H - 1, out=j1)
+            di = i1 - i0 + 1
+            dj = j1 - j0 + 1
+            cnt = di * dj
+            total = int(cnt.sum())
+            if total <= 0:
+                continue
+            K = len(tv)
+            tidx = np.repeat(np.arange(K), cnt)
+            starts = np.concatenate(([0], np.cumsum(cnt)[:-1]))
+            k = np.arange(total, dtype=np.int64) - np.repeat(starts, cnt)
+            ci = i0[tidx] + (k % di[tidx])
+            cj = j0[tidx] + (k // di[tidx])   # row step is di, NOT dj
+            np.clip(ci, 0, W - 1, out=ci)
+            np.clip(cj, 0, H - 1, out=cj)
+            px = cx[ci]
+            pz = cz[cj]
+            # barycentric in XZ per (cell, triangle) pair: dA ~ area(P,B,C)
+            # -> weight of vertex A, and so on
+            At, Bt, Ct = A[tidx], B[tidx], C[tidx]
+            dA = (Bt[:, 0] - px) * (Ct[:, 2] - pz) - (Bt[:, 2] - pz) * (Ct[:, 0] - px)
+            dB = (Ct[:, 0] - px) * (At[:, 2] - pz) - (Ct[:, 2] - pz) * (At[:, 0] - px)
+            dC = (At[:, 0] - px) * (Bt[:, 2] - pz) - (At[:, 2] - pz) * (Bt[:, 0] - px)
+            denom = dA + dB + dC
+            ok = np.abs(denom) > 1e-6
+            if not ok.any():
+                continue
+            wa = np.zeros_like(dA)
+            wb = np.zeros_like(dA)
+            wc = np.zeros_like(dA)
+            wa[ok] = dA[ok] / denom[ok]
+            wb[ok] = dB[ok] / denom[ok]
+            wc[ok] = dC[ok] / denom[ok]
+            inside = ok & (wa >= -0.02) & (wb >= -0.02) & (wc >= -0.02)
+            if not inside.any():
+                continue
+            y = wa[inside] * At[inside, 1] + wb[inside] * Bt[inside, 1] + wc[inside] * Ct[inside, 1]
+            # fmax (not maximum): maximum propagates NaN, so writes into the
+            # NaN-initialized grid would never take
+            np.fmax.at(grid, (cj[inside], ci[inside]), y)
+            n_done += 1
+
+        if n_done == 0:
+            return None
+        # fill unmeasured cells from the nearest measured one
+        if np.isnan(grid).any():
+            try:
+                from scipy.ndimage import distance_transform_edt
+                _, (iy, ix) = distance_transform_edt(np.isnan(grid), return_indices=True)
+                grid = grid[iy, ix]
+            except Exception:
+                for _ in range(64):
+                    if not np.isnan(grid).any():
+                        break
+                    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        sh = np.roll(grid, (dy, dx), axis=(0, 1))
+                        m = np.isnan(grid) & ~np.isnan(sh)
+                        grid[m] = sh[m]
+        grid = np.nan_to_num(grid, nan=float(np.nanmin(grid)))
+        y_min = float(grid.min())
+        y_max = float(grid.max())
+        if y_max - y_min < 0.1:
+            y_max = y_min + 0.1
+        scale = 65535.0 / (y_max - y_min)
+        u16 = np.rint((grid - y_min) * scale).astype("<u2")
+        fname = f"{self.dir}/height.bin"
+        self.z.writestr(fname, u16.tobytes())
+        return {
+            "file": fname,
+            "w": W,
+            "h": H,
+            "x0": round(x0, 2),
+            "z0": round(z0, 2),
+            "cell": round(float(cell), 3),
+            "y_min": round(y_min, 3),
+            "y_scale": round(1.0 / scale, 6),
+        }
 
     # -- terrain ----------------------------------------------------------
 
@@ -1206,55 +1642,107 @@ def sky_colors_from(render_settings) -> tuple[list | None, list | None]:
     return sky, amb
 
 
-def build_scene(env, zip_out, map_dir, opts) -> dict:
+def spawn_from_haltes(haltes):
+    """Player spawn: on the road 18 m before the first halte, facing the
+    route. The game itself spawns from its garage; the engine starts the
+    drive at the head of the halte chain."""
+    if not haltes:
+        return None
+    pts = [h["pos"] for h in haltes]
+    a = min(pts, key=lambda p: p[2])
+    rest = [p for p in pts if p is not a]
+    if rest:
+        b = min(rest, key=lambda p: (p[0] - a[0]) ** 2 + (p[2] - a[2]) ** 2)
+        dx, dz = b[0] - a[0], b[2] - a[2]
+    else:
+        dx, dz = 0.0, 1.0
+    l = math.hypot(dx, dz) or 1.0
+    dx, dz = dx / l, dz / l
+    pos = [a[0] - dx * 18.0, a[1], a[2] - dz * 18.0]
+    yaw = math.atan2(dx, dz)          # Unity yaw around +Y, 0 = +Z
+    return {
+        "pos": [round(c, 2) for c in pos],
+        "rot": [0.0, round(math.sin(yaw * 0.5), 4), 0.0, round(math.cos(yaw * 0.5), 4)],
+    }
+
+
+def build_scene(env, zip_out, map_dir, opts, label=None) -> dict:
     """Full scene extraction: returns the v2 map JSON section."""
     levels = find_scene_levels(env)
     if not levels:
-        print("  no levelN scene files in this source — map will be empty")
+        print("  no map scene found in this source — map will be empty")
         return {}
-    chosen = pick_scene_level(levels, getattr(opts, "scene", None))
-    if chosen is None and getattr(opts, "scene", None):
-        print(f"  scene '{opts.scene}' not found; available: {', '.join(sorted(levels))}")
+    forced = getattr(opts, "map_scene", None) or getattr(opts, "scene", None)
+    chosen = pick_scene_level(levels, forced)
+    if chosen is None and forced:
+        print(f"  scene '{forced}' not found; available: {', '.join(sorted(levels))}")
     if chosen is None:
         chosen = max(levels, key=lambda k: levels[k]["score"])
-    if getattr(opts, "verbose_scenes", False) or True:
-        print(f"  scene levels: {', '.join(sorted(levels))}")
-        for name in sorted(levels):
-            s = levels[name]
-            star = " <- map" if name == chosen else ""
-            print(
-                f"    {name}: {s['gos']} GOs, {s['meshfilters']} meshfilters, "
-                f"{s['mapish']} map-ish names, score {s['score']}{star}"
-            )
+    print(f"  scene levels: {', '.join(sorted(levels))}")
+    for name in sorted(levels):
+        s = levels[name]
+        star = " <- map" if name == chosen else ""
+        print(
+            f"    {name}: {s['gos']} GOs, {s['meshfilters']} meshfilters, "
+            f"{s['mapish']} map-ish names, score {s['score']}{star}"
+        )
 
     ex = SceneExporter(zip_out, map_dir, opts)
     skipped = ex.walk(env, chosen)
+    heightmap = None
+    if not getattr(opts, "no_heightmap", False):
+        print("  sampling the ground height grid …")
+        heightmap = ex.compute_heightmap(
+            cell=float(getattr(opts, "height_cell", 8.0) or 8.0))
+        if heightmap:
+            print(
+                f"    height grid {heightmap['w']}x{heightmap['h']} "
+                f"(cell {heightmap['cell']} m, y {heightmap['y_min']}.."
+                f"{round(heightmap['y_min'] + 65535 * heightmap['y_scale'], 1)})"
+            )
+    n_route = len(ex.haltes)
+    ex.haltes = route_stops(ex.instances, ex.haltes)
+    if len(ex.haltes) > n_route:
+        print(
+            f"  route: {len(ex.haltes) - n_route} roadside stops chained "
+            f"from the map's own road markers"
+        )
+    ex.spawn = spawn_from_haltes(ex.haltes)
     n_traffic = 0
     if not getattr(opts, "no_traffic", False):
         n_traffic = ex.export_traffic(env)
 
     sky, ambient = sky_colors_from(getattr(ex, "render_settings", None))
 
+    # cap instances only AFTER the height grid (it needs every surface)
+    max_inst = int(getattr(opts, "max_instances", 0) or 0)
+    if max_inst and len(ex.instances) > max_inst:
+        ex.instances = ex.instances[:max_inst]
+        print(f"  instance cap: kept {max_inst}")
+
     map_json = {
-        "name": chosen,
+        "name": label or chosen,
         "sky_color": sky,
         "ambient_color": ambient,
         "instances": ex.instances,
         "haltes": ex.haltes,
         "spbu": ex.spbu,
+        "solids": ex.solids,
+        "heightmap": heightmap,
         "terrain": ex.terrain,
         "traffic": ex.traffic,
         "spawn": ex.spawn,
         "scene_stats": {
             "meshes": ex.n_mesh,
             "textures": ex.n_tex,
+            "solids": len(ex.solids),
             "skipped_colliders": skipped,
         },
     }
     print(
         f"  scene '{chosen}': {len(ex.instances)} instances "
         f"({ex.n_mesh} meshes, {ex.n_tex} textures), "
-        f"{len(ex.haltes)} haltes, {len(ex.spbu)} SPBU, "
+        f"{len(ex.haltes)} haltes, {len(ex.spbu)} SPBU, {len(ex.solids)} solids, "
         f"terrain={'mesh' if ex.terrain and ex.terrain.get('mesh') else ('plane' if ex.terrain else 'none')}, "
         f"traffic={n_traffic}, spawn={'yes' if ex.spawn else 'no'}"
     )
@@ -1286,8 +1774,13 @@ def cmd_pack(args):
         return 0
 
     if args.list_scenes:
-        print("scene (level) files:")
-        for name, s in sorted(find_scene_levels(env).items()):
+        map_apk_name = pick_map_apk(apks, args.map_apk)
+        env_s = env
+        if map_apk_name and map_apk_name != base_name:
+            print(f"loading map APK '{map_apk_name}' to list scenes …")
+            env_s = UnityPy.load(apks[map_apk_name])
+        print("map scene candidates:")
+        for name, s in sorted(find_scene_levels(env_s).items()):
             print(
                 f"  {name}: {s['gos']} GOs, {s['meshfilters']} meshfilters, "
                 f"{s['mapish']} map-ish names, score {s['score']}"
@@ -1327,7 +1820,7 @@ def cmd_pack(args):
         bus_ids = []
         for i, b in enumerate(chosen_list):
             bus_dir = f"buses/bus{i}"
-            info = build_bus(env, b, z, bus_dir, args.max_parts)
+            info = build_bus(env, b, z, bus_dir, args.max_parts, max_tex=int(args.max_tex or 0))
             if info is None:
                 print(f"  failed to export '{getattr(b, 'm_Name', '?')}', skipping", file=sys.stderr)
                 continue
@@ -1340,15 +1833,26 @@ def cmd_pack(args):
             print("failed to export bus geometry", file=sys.stderr)
             return 1
 
-        # -- the real map: the game's own scene --
-        print("extracting the map scene (terrain, roads, vegetation, haltes) …")
-        map_json = build_scene(env, z, "map", args)
-
+        # -- audio first (from the base env), then the map from its own APK --
         audio = {}
         if not args.no_audio:
             print("extracting audio …")
             audio = build_audio(env, z, "audio")
             print(f"  audio: {audio or 'none found'}")
+
+        print("extracting the map scene (terrain, roads, vegetation, haltes) …")
+        unity_ver = unity_version_of(env)
+        map_apk_name = pick_map_apk(apks, args.map_apk)
+        if map_apk_name and map_apk_name != base_name:
+            print(f"loading map APK '{map_apk_name}' …")
+            del env  # free the base env before the (heavier) map load
+            env_map = UnityPy.load(apks[map_apk_name])
+            map_label = args.map_name or map_apk_name
+            map_json = build_scene(env_map, z, "map", args, label=map_label)
+            del env_map
+        else:
+            map_label = args.map_name or base_name
+            map_json = build_scene(env, z, "map", args, label=map_label)
 
         gameplay = {
             "fare": args.fare,
@@ -1361,11 +1865,12 @@ def cmd_pack(args):
 
         manifest = {
             "format": 2,
-            "name": f"BUSSID 4.7.1 — {bus_name}",
+            "name": f"BUSSID 4.7.1 — {bus_name}"
+            + (f" @ {map_label}" if map_json else ""),
             "source": os.path.basename(args.input),
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "packer": "bussid_pack.py 0.4",
-            "unity_version": unity_version_of(env),
+            "packer": "bussid_pack.py 0.5",
+            "unity_version": unity_ver,
             "buses": bus_ids,
             "map": map_json,
             "audio": audio,
@@ -1426,9 +1931,16 @@ def main():
     p.add_argument("--bus", default=None, help="bus family name to extract")
     p.add_argument("--list-buses", action="store_true")
     p.add_argument("--list-scenes", action="store_true")
-    p.add_argument("--scene", default=None, help="level file to take the map from (e.g. level7)")
+    p.add_argument("--map-apk", default=None,
+                   help="APK holding the map (default: biggest d_<region> split, else default.apk)")
+    p.add_argument("--map-scene", default=None,
+                   help="scene file inside the map APK (e.g. BuildPlayer-Lingkar_Nagreg_v2)")
+    p.add_argument("--map-name", default=None, help="display name for the map")
     p.add_argument("--all-buses", action="store_true")
-    p.add_argument("--max-instances", type=int, default=8000, help="cap map instances (0 = all)")
+    p.add_argument("--max-instances", type=int, default=0, help="cap map instances (0 = all)")
+    p.add_argument("--max-tex", type=int, default=512, help="texture size cap in px (0 = original)")
+    p.add_argument("--height-cell", type=float, default=8.0, help="ground height grid cell in m")
+    p.add_argument("--no-heightmap", action="store_true", help="skip the ground height grid")
     p.add_argument("--no-audio", action="store_true")
     p.add_argument("--no-traffic", action="store_true")
     p.add_argument("--max-parts", type=int, default=40)

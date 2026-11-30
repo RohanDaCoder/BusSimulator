@@ -90,6 +90,12 @@ pub struct PackMap {
     /// real SPBU (fuel station) positions from the game's map
     #[serde(default)]
     pub spbu: Vec<SpbuDef>,
+    /// collision circles from the game's own collider components
+    #[serde(default)]
+    pub solids: Vec<SolidDef>,
+    /// regular ground-height grid sampled from the map's meshes
+    #[serde(default)]
+    pub heightmap: Option<HeightmapDef>,
     #[serde(default)]
     pub terrain: Option<TerrainDef>,
     /// AI traffic vehicle models from the game
@@ -187,6 +193,28 @@ pub struct SpbuDef {
     pub pos: [f32; 3],
 }
 
+/// One collision circle from the game's own collider components.
+#[derive(Deserialize, Clone, Debug)]
+pub struct SolidDef {
+    pub pos: [f32; 3],
+    pub radius: f32,
+}
+
+/// Ground-height grid in Unity coords (the engine mirrors X on sampling).
+/// Cell (i, j) covers Unity X/Z = x0 + (i+0.5)*cell / z0 + (j+0.5)*cell and
+/// its height is y_min + u16_value * y_scale.
+#[derive(Deserialize, Clone, Debug)]
+pub struct HeightmapDef {
+    pub file: String,
+    pub w: u32,
+    pub h: u32,
+    pub x0: f32,
+    pub z0: f32,
+    pub cell: f32,
+    pub y_min: f32,
+    pub y_scale: f32,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct TerrainDef {
     #[serde(default)]
@@ -282,7 +310,16 @@ pub struct LoadedPack {
     pub bus: Option<LoadedBus>,
     pub map: PackMap,
     pub gameplay: Option<PackGameplay>,
+    /// decoded ground-height grid (map.heightmap + its file bytes)
+    pub heightgrid: Option<HeightGrid>,
     pub files: HashMap<String, Vec<u8>>,
+}
+
+/// The decoded u16 ground-height grid.
+#[derive(Clone, Debug)]
+pub struct HeightGrid {
+    pub def: HeightmapDef,
+    pub data: Vec<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -329,6 +366,37 @@ impl LoadedPack {
     pub fn map_name(&self) -> &str {
         self.map.name.as_deref().unwrap_or("unnamed map")
     }
+
+    /// Ground height at an ENGINE position (X mirrored like all scene
+    /// data), bilinear over the grid. None when the pack has no grid.
+    pub fn ground_height(&self, x: f32, z: f32) -> Option<f32> {
+        let hg = self.heightgrid.as_ref()?;
+        let d = &hg.def;
+        if d.w == 0 || d.h == 0 || d.cell <= 0.0 || d.y_scale <= 0.0 {
+            return None;
+        }
+        let ux = -x; // engine X mirrors Unity X
+        let fx = (ux - d.x0) / d.cell - 0.5; // cell centers sit at (i + 0.5)
+        let fz = (z - d.z0) / d.cell - 0.5;
+        let cx = fx.floor() as i64;
+        let cz = fz.floor() as i64;
+        let tx = fx - cx as f32;
+        let tz = fz - cz as f32;
+        let get = |ix: i64, iz: i64| -> f32 {
+            let ix = ix.clamp(0, d.w as i64 - 1) as usize;
+            let iz = iz.clamp(0, d.h as i64 - 1) as usize;
+            hg.data[iz * d.w as usize + ix] as f32
+        };
+        let h00 = get(cx, cz);
+        let h10 = get(cx + 1, cz);
+        let h01 = get(cx, cz + 1);
+        let h11 = get(cx + 1, cz + 1);
+        let h = h00 * (1.0 - tx) * (1.0 - tz)
+            + h10 * tx * (1.0 - tz)
+            + h01 * (1.0 - tx) * tz
+            + h11 * tx * tz;
+        Some(d.y_min + h * d.y_scale)
+    }
 }
 
 /// Parse the pushed files into a LoadedPack (invalid data → partial pack).
@@ -350,15 +418,41 @@ pub fn parse_pack() -> Option<LoadedPack> {
     );
 
     let map = manifest.map.clone().unwrap_or_default();
+    let heightgrid = map.heightmap.as_ref().and_then(|hm| {
+        let bytes = files_map.get(&hm.file)?;
+        let n = hm.w as usize * hm.h as usize;
+        if bytes.len() < n * 2 {
+            dlog!("[pack] heightmap file truncated — no ground grid");
+            return None;
+        }
+        let mut data = Vec::with_capacity(n);
+        for i in 0..n {
+            data.push(u16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]));
+        }
+        dlog!(
+            "[pack] height grid {}x{} (cell {} m, y_min {}, y_scale {})",
+            hm.w,
+            hm.h,
+            hm.cell,
+            hm.y_min,
+            hm.y_scale
+        );
+        Some(HeightGrid {
+            def: hm.clone(),
+            data,
+        })
+    });
     dlog!(
-        "[pack] map '{}': {} instances, {} haltes, {} SPBU, terrain {}, traffic {}, spawn {}",
+        "[pack] map '{}': {} instances, {} haltes, {} SPBU, {} solids, terrain {}, traffic {}, spawn {}, heightmap {}",
         map.name.as_deref().unwrap_or("-"),
         map.instances.len(),
         map.haltes.len(),
         map.spbu.len(),
+        map.solids.len(),
         map.terrain.is_some(),
         map.traffic.len(),
-        map.spawn.is_some()
+        map.spawn.is_some(),
+        map.heightmap.is_some()
     );
 
     // first bus directory wins
@@ -403,6 +497,7 @@ pub fn parse_pack() -> Option<LoadedPack> {
         bus,
         map,
         gameplay,
+        heightgrid,
         files: files_map,
     });
     dlog!("[pack] parsed in {} ms", t0.elapsed().as_millis());
@@ -502,11 +597,19 @@ pub fn parse_bmsh(bytes: &[u8]) -> Option<Mesh> {
     Some(mesh)
 }
 
-/// Decode a PNG into a bevy Image.
-pub fn png_image(bytes: &[u8]) -> Option<Image> {
+/// Decode a PNG or JPEG into a bevy Image (the packer writes opaque map
+/// textures as JPEG — 3-5x smaller over the wire — and liveries as PNG).
+pub fn decode_image(bytes: &[u8]) -> Option<Image> {
+    let mime = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        ImageType::MimeType("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        ImageType::MimeType("image/jpeg")
+    } else {
+        return None;
+    };
     Image::from_buffer(
         bytes,
-        ImageType::MimeType("image/png"),
+        mime,
         CompressedImageFormats::NONE,
         true,
         bevy::render::texture::ImageSampler::default(),

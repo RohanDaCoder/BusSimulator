@@ -24,7 +24,9 @@ Keyboard-first; mobile controls planned later.
    ```
    https://rohandacoder.is-a.dev/BusSimulator/?url=https%3A%2F%2F…%2Fyour.bspk
    ```
-   (the pack is cached in the browser, so you upload once)
+   (the pack is cached in the browser, so you upload once; the site
+   auto-loads the maintainer's hosted sample pack on a fresh visit —
+   `?bare=1` boots the pure engine with no content)
 4. ENTER to drive.
 
 The pack contains the real map (every scene instance with its real
@@ -59,23 +61,36 @@ to board passengers and earn the fare; stop at a SPBU to refuel.
 
 ```
 python3 tools/bussid_pack.py pack <xapk|apk|folder|url>   # build a pack
-  --list-scenes        # see the game's scene files + scores
-  --scene levelN       # pick the map scene (default: best score)
+  --list-scenes        # see the game's map-scene candidates + scores
+  --map-apk NAME       # APK holding the map (default: biggest d_<region>
+                       # split, else default.apk's BuildPlayer-* scenes)
+  --map-scene NAME     # e.g. BuildPlayer-Lingkar_Nagreg_v2 (in default.apk)
+  --map-name NAME      # display name for the map
   --bus NAME / --list-buses / --all-buses
-  --max-instances N    # cap map instances (default 8000, 0 = all)
-  --no-audio / --no-traffic
+  --max-tex N          # texture size cap (default 512 px, 0 = original)
+  --height-cell M      # ground-height grid cell (default 8 m)
+  --max-instances N    # cap map instances (0 = all)
+  --no-audio / --no-traffic / --no-heightmap
   --fare/--crash-cost/--start-money/--spbu-cost   # gameplay values
 python3 tools/bussid_pack.py inspect my.bspk
 python3 tools/bussid_pack.py serve my.bspk   # CORS server for ?url= testing
 ```
 
+XAPK split layout: `base_assets.apk` (buses, audio, core objects — the packer
+takes the player bus and sounds from here), `d_<region>.apk` (the streamed
+regional maps: d_jateng is the big default), `default.apk` (the 24 prebuilt
+`BuildPlayer-*` map scenes). Pick any of them with `--map-apk` /
+`--map-scene`.
+
 Pack format 2 (see `src/pack.rs`): `manifest.json`, `buses/<id>/…`
 (bus.json + parts.json + BMSH meshes + PNG liveries), `map/m*.bmsh` +
-`map/t*.png` (every unique scene mesh + texture), `map/terrain.bmsh` when
-the heightmap is extractable, the map section of the manifest (instances
-with real transforms, haltes, SPBU, sky/ambient, spawn, traffic models),
-`audio/*.wav`, `gameplay.json`. The engine builds the world, the bus, the
-economy and the audio exactly from these files — nothing else exists.
+`map/t*.png` (every unique scene mesh + texture), `map/height.bin` (a u16
+ground-height grid sampled from the map's own meshes — the bus and the AI
+traffic follow the real terrain, hills included), the map section of the
+manifest (instances with real transforms, haltes, SPBU, collider solids,
+sky/ambient, spawn, traffic models), `audio/*.wav`, `gameplay.json`. The
+engine builds the world, the bus, the economy and the audio exactly from
+these files — nothing else exists.
 
 Coordinate note: Unity is left-handed, the engine is right-handed; the packer
 mirrors meshes on X and pre-flips textures, `SerTransform::to_transform`

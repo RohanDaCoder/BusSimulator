@@ -237,6 +237,7 @@ pub fn colored(color: Option<[f32; 4]>) -> StandardMaterial {
 pub fn drive_bus(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    pack: Res<PackResource>,
     mut q: Query<(&mut Transform, &BusSpec, &Children), With<BusRoot>>,
     mut wheels: Query<(&mut Transform, &mut Wheel), Without<BusRoot>>,
     mut state: ResMut<BusState>,
@@ -299,7 +300,14 @@ pub fn drive_bus(
     let dist = state.speed * dt;
     let fwd = transform.forward();
     transform.translation += fwd * dist;
-    transform.translation.y = 0.0;
+    // follow the real terrain: the pack's ground-height grid (bilinear),
+    // smoothed so the bus does not snap on grid steps
+    let ground = pack
+        .0
+        .as_ref()
+        .and_then(|p| p.ground_height(transform.translation.x, transform.translation.z))
+        .unwrap_or(0.0);
+    transform.translation.y += (ground - transform.translation.y) * (1.0 - (-dt * 10.0).exp());
     state.distance += dist.abs();
 
     // ~4.5 km per liter
@@ -340,7 +348,7 @@ pub fn reset_bus(
     mut state: ResMut<BusState>,
 ) {
     if let Ok(mut transform) = q.get_single_mut() {
-        transform.translation = Vec3::new(spawn.translation.x, 0.0, transform.translation.z);
+        transform.translation = spawn.translation;
         transform.rotation = Quat::from_rotation_y(spawn.yaw);
         state.speed = 0.0;
         state.yaw = spawn.yaw;

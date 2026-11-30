@@ -137,16 +137,30 @@ impl WorldFeature for PackSceneFeature {
             n_spawned += 1;
         }
 
+        // ---- the game's own collider solids (invisible blocking circles) ------
+        for s in &map.solids {
+            ctx.commands.spawn((
+                WorldMarker,
+                crate::world::Solid { radius: s.radius },
+                SpatialBundle::from_transform(Transform::from_translation(Vec3::new(
+                    -s.pos[0],
+                    s.pos[1],
+                    s.pos[2],
+                ))),
+            ));
+        }
+
         // ---- AI traffic with the game's own models ------------------------------
         let n_traffic = build_traffic(ctx, &map);
 
         dlog!(
-            "[scene] map '{}': {} entities spawned ({} instances, {} solids, \
+            "[scene] map '{}': {} entities spawned ({} instances, {}+{} solids, \
              {} haltes, {} SPBU, {} traffic), {} bad meshes, in {} ms",
             pack.map_name(),
             n_spawned,
             map.instances.len(),
             n_solid,
+            map.solids.len(),
             map.haltes.len(),
             map.spbu.len(),
             n_traffic,
@@ -213,7 +227,7 @@ fn instance_material(
     color: Option<[f32; 4]>,
 ) -> Handle<StandardMaterial> {
     let base = match texture.and_then(|tex| ctx.pack.and_then(|p| p.file(tex))) {
-        Some(bytes) => match crate::pack::png_image(bytes) {
+        Some(bytes) => match crate::pack::decode_image(bytes) {
             Some(img) => {
                 let ih = ctx.images.add(img);
                 ctx.assets.image_handles.push(ih.clone());
@@ -243,18 +257,24 @@ fn plain_color(color: Option<[f32; 4]>) -> StandardMaterial {
     }
 }
 
-/// AI traffic: the game's own vehicle models placed around the player's
-/// spawn, moving along the road (engine-side movement approximation).
+/// AI traffic: the game's own vehicle models live in the bus' road frame
+/// (lane + ahead distance, see `TrafficCar`), so they follow the player's
+/// road on the real map. Spawn positions are refined every frame by
+/// `update_traffic`.
 fn build_traffic(ctx: &mut WorldCtx, map: &crate::pack::PackMap) -> usize {
     let Some(pack) = ctx.pack else { return 0 };
     if map.traffic.is_empty() {
         return 0;
     }
-    let count = ctx.config.traffic_count.min(map.traffic.len() * 3);
     let spawn = map.spawn.as_ref();
-    let base_z = spawn.map(|s| s.pos[2]).unwrap_or(0.0);
-    let base_x = spawn.map(|s| -s.pos[0]).unwrap_or(0.0);
+    let base = spawn
+        .map(|s| Vec3::new(-s.pos[0], s.pos[1], s.pos[2]))
+        .unwrap_or_default();
+    let base_y = pack.ground_height(base.x, base.z).unwrap_or(base.y) + 0.55;
 
+    let count = ctx.config.traffic_count.max(1);
+    let per = (count / map.traffic.len()).max(1);
+    let mut n_spawned = 0;
     for (i, def) in map.traffic.iter().enumerate() {
         let Some(mesh_handle) = pack
             .file(&def.mesh)
@@ -266,30 +286,30 @@ fn build_traffic(ctx: &mut WorldCtx, map: &crate::pack::PackMap) -> usize {
         ctx.assets.mesh_handles.push(mesh_handle.clone());
         let mat = instance_material(ctx, def.texture.as_deref(), def.color);
 
-        let n = count / map.traffic.len().max(1);
-        for k in 0..n {
+        for k in 0..per {
             let dir = if (i + k) % 2 == 0 { 1.0 } else { -1.0 };
-            let lane = if dir > 0.0 { 2.2 } else { -2.2 };
-            let z = base_z + (k as f32 * 37.0 + i as f32 * 11.0) % 480.0 - 240.0;
+            let lane = dir * (2.1 + ((i + k) % 3) as f32 * 0.9);
+            let speed = ctx.config.traffic_speed_kmh / 3.6
+                * (0.8 + ((i * 7 + k * 3) % 5) as f32 * 0.1);
+            let along = -240.0 + ((k * 61 + i * 47) % 480) as f32;
             ctx.commands.spawn((
                 WorldMarker,
                 TrafficCar {
                     dir,
-                    speed: ctx.config.traffic_speed_kmh / 3.6,
+                    speed,
+                    lane,
+                    along,
                 },
                 PbrBundle {
                     mesh: mesh_handle.clone(),
                     material: mat.clone(),
-                    transform: Transform::from_xyz(
-                        base_x + lane,
-                        0.4,
-                        z,
-                    ),
+                    transform: Transform::from_xyz(base.x + lane, base_y, base.z - along),
                     ..default()
                 },
             ));
+            n_spawned += 1;
         }
     }
-    dlog!("[scene] {} traffic cars from the pack's vehicle models", count);
-    count
+    dlog!("[scene] {} traffic cars from the pack's vehicle models", n_spawned);
+    n_spawned
 }

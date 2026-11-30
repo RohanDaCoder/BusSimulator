@@ -18,6 +18,7 @@ bevy = { version = "0.14.2", default-features = false, features = [
     "bevy_state",
     "default_font",
     "png",
+    "jpeg",
     "webgl2",
 ] }
 serde = { version = "1", features = ["derive"] }
