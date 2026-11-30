@@ -41,6 +41,16 @@ jobs:
           cp web/index.html dist/index.html
           ls -la dist
 
+      - name: Preserve sample.bspk from the current gh-pages (demo pack)
+        run: |
+          git fetch --depth=1 origin gh-pages || true
+          if git show origin/gh-pages:sample.bspk > /dev/null 2>&1; then
+            git show origin/gh-pages:sample.bspk > dist/sample.bspk
+            echo "sample.bspk preserved ($(stat -c%s dist/sample.bspk) bytes)"
+          else
+            echo "no sample.bspk on gh-pages yet — deploying engine only"
+          fi
+
       - name: Deploy to gh-pages (orphan root commit, no history)
         run: |
           cd dist
