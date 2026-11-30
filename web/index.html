@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bus Simulator — Indonesian Roads</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #0b1020; overflow: hidden; }
+  canvas { width: 100%; height: 100%; display: block; }
+
+  /* ---- boot overlay ---- */
+  #boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+          color: #cfe8ff; font-family: system-ui, sans-serif; font-size: clamp(14px, 2.5vw, 20px);
+          background: linear-gradient(180deg, #0b1020, #12365c); z-index: 30; transition: opacity .4s; }
+  #boot.done { opacity: 0; pointer-events: none; }
+  #boot .box { text-align: center; max-width: min(90vw, 560px); }
+  #boot .bar { width: min(60vw, 320px); height: 8px; border-radius: 4px; background: #22456e; margin: 14px auto 10px; overflow: hidden; }
+  #boot .bar i { display: block; height: 100%; width: 35%; border-radius: 4px; background: #7fd1ff; animation: load 1.1s infinite; }
+  @keyframes load { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+  #boot .status { font-size: 0.7em; opacity: 0.85; min-height: 1.4em; white-space: pre-line; }
+
+  /* ---- pack bar (top) ---- */
+  #packbar { position: fixed; top: 0; left: 0; right: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px;
+             align-items: center; padding: 10px 14px; font: 14px/1.4 system-ui, sans-serif; color: #cfe8ff;
+             background: linear-gradient(180deg, rgba(4,10,24,.85), rgba(4,10,24,.4)); backdrop-filter: blur(4px); }
+  #packbar.hidden { display: none; }
+  #packbar .title { font-weight: 700; color: #ffd75e; letter-spacing: .06em; }
+  #packbar .grow { flex: 1 1 auto; }
+  #packbar .status { opacity: .9; font-size: 13px; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+  button, label.btn { cursor: pointer; border: 1px solid #3d6fa8; color: #dff1ff; background: #16345c;
+             border-radius: 7px; padding: 7px 14px; font: 600 13px/1 system-ui, sans-serif; }
+  button:hover, label.btn:hover { background: #1f4a7d; }
+  #urlform { display: flex; gap: 6px; flex-wrap: wrap; }
+  #urlform input { min-width: 200px; flex: 1; background: #0a1b30; color: #dff1ff; border: 1px solid #3d6fa8;
+             border-radius: 7px; padding: 7px 10px; font: 13px/1 system-ui, sans-serif; }
+  #packfile { display: none; }
+  #hint { position: fixed; right: 12px; bottom: 10px; z-index: 15; color: rgba(210,230,255,.55);
+          font: 12px/1.5 system-ui, sans-serif; text-align: right; pointer-events: none; }
+  .err { color: #ff9d8a; }
+</style>
+</head>
+<body>
+
+<div id="boot">
+  <div class="box">
+    <div id="bootmsg">Loading bus simulator&hellip;</div>
+    <div class="bar"><i></i></div>
+    <div class="status" id="bootstatus"></div>
+  </div>
+</div>
+
+<div id="packbar" class="hidden">
+  <span class="title">BUS SIMULATOR</span>
+  <span class="status" id="packstatus">no asset pack loaded — driving the default bus</span>
+  <span class="grow"></span>
+  <label class="btn" for="packfile">Load .bspk pack</label>
+  <input type="file" id="packfile" accept=".bspk,.zip">
+  <form id="urlform">
+    <input type="text" id="packurl" placeholder="https://…/pack.bspk" spellcheck="false">
+    <button type="submit">Load URL</button>
+  </form>
+  <button id="clearbtn" title="forget cached pack">Clear</button>
+  <button id="hidebtn" title="hide bar (reload page to show again)">✕</button>
+</div>
+
+<div id="hint">Enter — drive &nbsp;•&nbsp; W/S/A/D — drive &nbsp;•&nbsp; H — horn &nbsp;•&nbsp; C — camera &nbsp;•&nbsp; R — reset &nbsp;•&nbsp; M — mute</div>
+
+<script type="module">
+import init, {
+  bussid_pack_file, bussid_pack_clear, bussid_pack_apply,
+  bussid_engine_kmh, bussid_state, bussid_bus_name,
+} from './bussid.js';
+
+const $ = (id) => document.getElementById(id);
+const bootStatus = $('bootstatus');
+const say = (t) => { bootStatus.textContent = t; };
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// ---------------------------------------------------------------------------
+// minimal ZIP reader (store + deflate via DecompressionStream) — no deps
+// ---------------------------------------------------------------------------
+async function unzip(buf) {
+  const u8 = new Uint8Array(buf);
+  const td = new TextDecoder();
+  // find End Of Central Directory
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= 0 && i > u8.length - 66000; i--) {
+    if (u8[i] === 0x50 && u8[i+1] === 0x4b && u8[i+2] === 0x05 && u8[i+3] === 0x06) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('not a zip file');
+  const dv = new DataView(u8.buffer, u8.byteOffset);
+  const count = dv.getUint16(eocd + 10, true);
+  let off = dv.getUint32(eocd + 16, true);
+  const entries = [];
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(off, true) !== 0x04034b50) throw new Error('bad zip entry');
+    const method = dv.getUint16(off + 8, true);
+    const csize = dv.getUint32(off + 18, true);
+    const usize = dv.getUint32(off + 22, true);
+    const nlen = dv.getUint16(off + 26, true);
+    const elen = dv.getUint16(off + 28, true);
+    const name = td.decode(u8.subarray(off + 30, off + 30 + nlen));
+    const dataOff = off + 30 + nlen + elen;
+    entries.push({ name, method, csize, usize, dataOff });
+    // advance via central directory is safer; use local header length guess:
+    off = dataOff + csize;
+  }
+  // Re-parse through the central directory for exact offsets
+  let cd = dv.getUint32(eocd + 16, true);
+  const files = [];
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(cd, true) !== 0x02014b50) break;
+    const method = dv.getUint16(cd + 10, true);
+    const csize = dv.getUint32(cd + 20, true);
+    const nlen = dv.getUint16(cd + 28, true);
+    const elen = dv.getUint16(cd + 30, true);
+    const clen = dv.getUint16(cd + 32, true);
+    const lho = dv.getUint32(cd + 42, true);
+    const name = td.decode(u8.subarray(cd + 46, cd + 46 + nlen));
+    // local header: skip its name/extra lengths
+    const lnlen = dv.getUint16(lho + 26, true);
+    const lelen = dv.getUint16(lho + 28, true);
+    const start = lho + 30 + lnlen + lelen;
+    let data = u8.subarray(start, start + csize);
+    if (method === 8) data = await inflate(data, usize);
+    else if (method !== 0) throw new Error('unsupported compression for ' + name);
+    if (!name.endsWith('/')) files.push([name, data]);
+    cd += 46 + nlen + elen + clen;
+  }
+  return files;
+}
+
+async function inflate(data, outSize) {
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([data]).stream().pipeThrough(ds);
+  const out = new Uint8Array(await new Response(stream).arrayBuffer());
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// IndexedDB pack cache (raw .bspk bytes)
+// ---------------------------------------------------------------------------
+const DB = 'bussid-packs';
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('packs');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function cacheGet() {
+  try {
+    const db = await idb();
+    return await new Promise((res, rej) => {
+      const t = db.transaction('packs').objectStore('packs').get('bspk');
+      t.onsuccess = () => res(t.result || null);
+      t.onerror = () => rej(t.error);
+    });
+  } catch { return null; }
+}
+async function cachePut(name, bytes) {
+  try {
+    const db = await idb();
+    await new Promise((res, rej) => {
+      const t = db.transaction('packs', 'readwrite').objectStore('packs').put({ name, bytes }, 'bspk');
+      t.onsuccess = res; t.onerror = () => rej(t.error);
+    });
+  } catch { /* private mode etc. */ }
+}
+async function cacheClear() {
+  try {
+    const db = await idb();
+    await new Promise((res, rej) => {
+      const t = db.transaction('packs', 'readwrite').objectStore('packs').delete('bspk');
+      t.onsuccess = res; t.onerror = () => rej(t.error);
+    });
+  } catch {}
+}
+
+// ---------------------------------------------------------------------------
+// pack loading
+// ---------------------------------------------------------------------------
+let packAudio = {};   // name -> Blob URL
+
+async function pushPack(files, label) {
+  say('unpacking ' + label + ' …');
+  // wait until the wasm exports actually work (instantiation finished)
+  for (let i = 0; ; i++) {
+    try { bussid_pack_clear(); break; }
+    catch { if (i > 600) throw new Error('engine did not start'); await sleep(100); }
+  }
+  for (const [name, data] of files) {
+    if (name.startsWith('audio/')) {
+      const type = name.endsWith('.ogg') ? 'audio/ogg' : 'audio/wav';
+      packAudio[name] = URL.createObjectURL(new Blob([data], { type }));
+    }
+    bussid_pack_file(name, data);
+  }
+  bussid_pack_apply();
+  $('packstatus').textContent = 'pack loaded: ' + label + ' (' + files.length + ' files)';
+  say('');
+}
+
+function looksLikeBspk(files) {
+  return files.some(([n]) => n === 'manifest.json');
+}
+
+async function handlePackBytes(bytes, label) {
+  try {
+    const files = await unzip(bytes);
+    if (!looksLikeBspk(files)) {
+      if (files.some(([n]) => n.endsWith('.apk') || n === 'manifest.json' && files.some(([m]) => m === 'icon.png'))) {
+        throw new Error('this looks like the raw XAPK — convert it first:\npython3 bussid_pack.py pack bussid.xapk');
+      }
+      throw new Error('no manifest.json inside — not a .bspk pack');
+    }
+    await pushPack(files, label);
+    await cachePut(label, bytes);
+  } catch (e) {
+    say('');
+    $('packstatus').innerHTML = '<span class="err"></span>';
+    $('packstatus').querySelector('.err').textContent = 'pack error: ' + e.message;
+    throw e;
+  }
+}
+
+async function fetchPackUrl(url, { quiet } = {}) {
+  if (!quiet) say('downloading pack …');
+  const res = await fetch(url, { redirect: 'follow' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const total = +res.headers.get('content-length') || 0;
+  if (res.body && res.body.getReader) {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); got += value.length;
+      if (total) say('downloading pack … ' + (100 * got / total).toFixed(0) + '%');
+    }
+    const buf = new Uint8Array(got);
+    let o = 0;
+    for (const c of chunks) { buf.set(c, o); o += c.length; }
+    return buf.buffer;
+  }
+  return await res.arrayBuffer();
+}
+
+// ---------------------------------------------------------------------------
+// audio layer (keyboard-first, replaces bevy audio which needs native output)
+// ---------------------------------------------------------------------------
+let engineAudio = null, muted = false;
+const kmh = () => { try { return bussid_engine_kmh(); } catch { return 0; } };
+
+function startEngine() {
+  if (engineAudio) return;
+  engineAudio = new Audio(packAudio['audio/engine.Bus_Modern_med_on.wav'] || 'audio/engine.wav');
+  engineAudio.loop = true;
+  engineAudio.volume = 0.08;
+  engineAudio.play().catch(() => {});
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || e.target.tagName === 'INPUT') return;
+  startEngine();
+  if (e.code === 'KeyH' && !muted) {
+    const h = new Audio(packAudio['audio/horn.OmTeloletOm.wav'] || 'audio/horn.wav');
+    h.volume = 0.85;
+    h.play().catch(() => {});
+  }
+  if (e.code === 'KeyM') {
+    muted = !muted;
+    if (engineAudio) engineAudio.muted = muted;
+  }
+});
+window.addEventListener('pointerdown', startEngine);
+
+setInterval(() => {
+  if (!engineAudio || muted) return;
+  const k = kmh();
+  engineAudio.playbackRate = Math.max(0.65, Math.min(2.3, 0.72 + k / 65));
+  engineAudio.volume = k > 0.5 ? 0.30 : 0.10;
+}, 120);
+
+// ---------------------------------------------------------------------------
+// boot
+// ---------------------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const packUrl = params.get('url');
+const noCache = params.has('nocache');
+
+init().catch((err) => {
+  $('boot').innerHTML = '<div class="box">Failed to start: ' + err + '</div>';
+});
+
+// boot flow: ?url= pack, else cached pack — engine starts with defaults and
+// the pack is applied the moment it arrives (reload rebuilds the world).
+(async () => {
+  try {
+    if (packUrl) {
+      say('downloading pack …');
+      await handlePackBytes(await fetchPackUrl(packUrl), packUrl.split('/').pop());
+    } else if (!noCache) {
+      const cached = await cacheGet();
+      if (cached) {
+        say('loading cached pack …');
+        await handlePackBytes(cached.bytes.buffer, cached.name);
+      }
+    }
+  } catch (e) {
+    if (packUrl) say('pack could not load: ' + e.message);
+  }
+})();
+
+// upload button
+$('packfile').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  $('packstatus').textContent = 'reading ' + f.name + ' …';
+  try {
+    await handlePackBytes(await f.arrayBuffer(), f.name);
+  } catch (err) { console.warn(err); }
+  e.target.value = '';
+});
+
+// url form
+$('urlform').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const url = $('packurl').value.trim();
+  if (!url) return;
+  if (url.startsWith('http:')) {
+    $('packstatus').textContent = 'only https:// URLs can be loaded (browser rule)';
+    return;
+  }
+  $('packstatus').textContent = 'loading ' + url + ' …';
+  try {
+    const bytes = await fetchPackUrl(url, { quiet: true });
+    await handlePackBytes(bytes, url.split('/').pop());
+    const newQ = new URLSearchParams(location.search);
+    newQ.set('url', url);
+    history.replaceState(null, '', '?' + newQ.toString());
+  } catch (err) {
+    $('packstatus').innerHTML = '<span class="err"></span>';
+    $('packstatus').querySelector('.err').textContent = 'load failed: ' + err.message;
+  }
+});
+
+$('clearbtn').addEventListener('click', async () => {
+  await cacheClear();
+  $('packstatus').textContent = 'cached pack cleared — reload to drive the default bus';
+});
+$('hidebtn').addEventListener('click', () => $('packbar').classList.add('hidden'));
+
+// boot overlay done when the bevy canvas appears; show pack bar too
+const bootWatch = setInterval(() => {
+  if (document.querySelector('canvas')) {
+    $('boot').classList.add('done');
+    $('packbar').classList.remove('hidden');
+    clearInterval(bootWatch);
+    window.dispatchEvent(new Event('resize'));
+    // engine tone starts with the first keypress (autoplay policy)
+  }
+}, 100);
+</script>
+</body>
+</html>
