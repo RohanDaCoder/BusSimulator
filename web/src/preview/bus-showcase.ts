@@ -72,8 +72,18 @@ export class BusShowcase {
     if (!scene) return
 
     const root = new TransformNode('busRoot', scene)
+    // collider gizmo parts ride along in parts.json as flat slabs scaled to
+    // the collider size (e.g. 8 x 16.6 m on a 2.9 x 14.4 m bus) — a part
+    // scaled far beyond the bus' own footprint is not bodywork
+    const dims = bus.dims
+    const bodyParts = parts.filter(
+      (p) =>
+        Math.abs(p.transform.scale[0]) <= dims.width * 1.35 &&
+        Math.abs(p.transform.scale[2]) <= dims.length * 1.35 &&
+        Math.abs(p.transform.scale[1]) <= dims.height * 2.5,
+    )
     let ok = 0
-    for (const part of parts) {
+    for (const part of bodyParts) {
       if (this.addPart(part, byName, root, scene)) ok++
     }
     if (!ok) {
@@ -85,7 +95,7 @@ export class BusShowcase {
     this.built = {
       root,
       title: bus.name || manifest.name,
-      sub: `${parts.length} parts · ${bus.dims.length.toFixed(1)} m — ${manifest.name}`,
+      sub: `${bodyParts.length} parts · ${dims.length.toFixed(1)} m — ${manifest.name}`,
     }
     this.titleEl.textContent = `${this.built.title}  ${this.built.sub}`
 

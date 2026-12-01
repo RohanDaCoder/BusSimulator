@@ -183,7 +183,9 @@ pub fn spawn_wheel_set(
         });
         assets.material_handles.push(hub_mat.clone());
 
-        // axle axis = local X; spin and steer are applied by drive_bus
+        // axle axis = local X; spin and steer are applied by drive_bus.
+        // SpatialBundle: like the bus root, a wheel without GlobalTransform
+        // breaks world-transform propagation for its tire children.
         e.with_children(|w| {
             w.spawn((
                 Wheel {
@@ -191,13 +193,14 @@ pub fn spawn_wheel_set(
                     radius: *radius,
                     spin: 0.0,
                 },
-                Transform {
-                    translation: *pos,
-                    rotation: Quat::from_rotation_z(FRAC_PI_2),
+                SpatialBundle {
+                    transform: Transform {
+                        translation: *pos,
+                        rotation: Quat::from_rotation_z(FRAC_PI_2),
+                        ..default()
+                    },
                     ..default()
                 },
-                Visibility::default(),
-                InheritedVisibility::default(),
             ))
             .with_children(|w2| {
                 w2.spawn(PbrBundle {
@@ -298,7 +301,9 @@ pub fn drive_bus(
     transform.rotation = Quat::from_rotation_y(state.yaw);
 
     let dist = state.speed * dt;
-    let fwd = transform.forward();
+    // local +Z is the bus model's nose (the pack exports Unity +Z as the
+    // engine's +Z), so the bus drives the way it faces: nose-forward
+    let fwd = Vec3::new(state.yaw.sin(), 0.0, state.yaw.cos());
     transform.translation += fwd * dist;
     // follow the real terrain: the pack's ground-height grid (bilinear),
     // smoothed so the bus does not snap on grid steps
@@ -341,6 +346,17 @@ pub fn drive_bus(
     );
 }
 
+/// Keep `BusState::yaw` in sync with the bus' spawned rotation when entering
+/// drive: `drive_bus` derives the rotation from `state.yaw` every frame, so
+/// without this the pack's spawn heading would be discarded on the first
+/// frame and the bus would snap to the default heading.
+pub fn sync_yaw_on_drive(q: Query<&Transform, With<BusRoot>>, mut state: ResMut<BusState>) {
+    if let Ok(t) = q.get_single() {
+        state.yaw = 2.0 * t.rotation.y.atan2(t.rotation.w);
+        dlog!("[bus] drive starts at yaw {:.1}° (the pack's spawn heading)", state.yaw.to_degrees());
+    }
+}
+
 /// Snap the bus back to its spawn point (R key).
 pub fn reset_bus(
     spawn: Res<SpawnPoint>,
@@ -372,6 +388,7 @@ impl Plugin for BusPlugin {
             .add_systems(
                 Update,
                 drive_bus.run_if(in_state(GameState::Drive)).in_set(crate::state::SimSet::Drive),
-            );
+            )
+            .add_systems(OnEnter(GameState::Drive), sync_yaw_on_drive);
     }
 }
