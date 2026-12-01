@@ -120,55 +120,75 @@ window.__BUSDEBUG = {
 };
 
 // ---------------------------------------------------------------------------
-// minimal ZIP reader (store + deflate via DecompressionStream) — no deps
+// minimal ZIP reader (store + deflate via DecompressionStream) — no deps.
+// Runs in a Web Worker: on the main thread every per-entry await interleaves
+// with the game's rAF frames (a 250 ms frame made each entry cost a frame —
+// minutes for a 3,000-entry map pack).
 // ---------------------------------------------------------------------------
-async function unzip(buf) {
-  const u8 = new Uint8Array(buf);
-  const td = new TextDecoder();
-  // find End Of Central Directory
-  let eocd = -1;
-  for (let i = u8.length - 22; i >= 0 && i > u8.length - 66000; i--) {
-    if (u8[i] === 0x50 && u8[i+1] === 0x4b && u8[i+2] === 0x05 && u8[i+3] === 0x06) { eocd = i; break; }
+const UNZIP_WORKER_SRC = `
+  async function inflate(data) {
+    const ds = new DecompressionStream('deflate-raw');
+    const stream = new Blob([data]).stream().pipeThrough(ds);
+    return new Uint8Array(await new Response(stream).arrayBuffer());
   }
-  if (eocd < 0) throw new Error('not a zip file');
-  const dv = new DataView(u8.buffer, u8.byteOffset);
-  const count = dv.getUint16(eocd + 10, true);
-  dbg('zip: eocd @', eocd, '/', u8.length, 'bytes,', count, 'entries');
-  const t0 = performance.now();
-  // walk the central directory for exact entry offsets
-  let cd = dv.getUint32(eocd + 16, true);
-  const files = [];
-  for (let n = 0; n < count; n++) {
-    if (dv.getUint32(cd, true) !== 0x02014b50) break;
-    const method = dv.getUint16(cd + 10, true);
-    const csize = dv.getUint32(cd + 20, true);
-    const usize = dv.getUint32(cd + 24, true);
-    const nlen = dv.getUint16(cd + 28, true);
-    const elen = dv.getUint16(cd + 30, true);
-    const clen = dv.getUint16(cd + 32, true);
-    const lho = dv.getUint32(cd + 42, true);
-    const name = td.decode(u8.subarray(cd + 46, cd + 46 + nlen));
-    // local header: skip its name/extra lengths
-    const lnlen = dv.getUint16(lho + 26, true);
-    const lelen = dv.getUint16(lho + 28, true);
-    const start = lho + 30 + lnlen + lelen;
-    let data = u8.subarray(start, start + csize);
-    const t1 = performance.now();
-    if (method === 8) data = await inflate(data, usize);
-    else if (method !== 0) throw new Error('unsupported compression for ' + name);
-    dbg('zip entry', name, csize, '->', data.length, 'bytes', (performance.now() - t1).toFixed(1) + 'ms');
-    if (!name.endsWith('/')) files.push([name, data]);
-    cd += 46 + nlen + elen + clen;
-  }
-  dbg('zip: done,', files.length, 'files in', (performance.now() - t0).toFixed(0) + 'ms');
-  return files;
-}
+  self.onmessage = async (ev) => {
+    try {
+      const u8 = new Uint8Array(ev.data);
+      const td = new TextDecoder();
+      let eocd = -1;
+      for (let i = u8.length - 22; i >= 0 && i > u8.length - 66000; i--) {
+        if (u8[i] === 0x50 && u8[i+1] === 0x4b && u8[i+2] === 0x05 && u8[i+3] === 0x06) { eocd = i; break; }
+      }
+      if (eocd < 0) throw new Error('not a zip file');
+      const dv = new DataView(u8.buffer, u8.byteOffset);
+      const count = dv.getUint16(eocd + 10, true);
+      let cd = dv.getUint32(eocd + 16, true);
+      const files = [];
+      for (let n = 0; n < count; n++) {
+        if (dv.getUint32(cd, true) !== 0x02014b50) break;
+        const method = dv.getUint16(cd + 10, true);
+        const csize = dv.getUint32(cd + 20, true);
+        const nlen = dv.getUint16(cd + 28, true);
+        const elen = dv.getUint16(cd + 30, true);
+        const clen = dv.getUint16(cd + 32, true);
+        const lho = dv.getUint32(cd + 42, true);
+        const name = td.decode(u8.subarray(cd + 46, cd + 46 + nlen));
+        const lnlen = dv.getUint16(lho + 26, true);
+        const lelen = dv.getUint16(lho + 28, true);
+        const start = lho + 30 + lnlen + lelen;
+        let data = u8.subarray(start, start + csize);
+        if (method === 8) data = await inflate(data);
+        else if (method !== 0) throw new Error('unsupported compression for ' + name);
+        if (!name.endsWith('/')) files.push([name, data]);
+        cd += 46 + nlen + elen + clen;
+      }
+      self.postMessage({ files });
+    } catch (e) {
+      self.postMessage({ error: String(e && e.message || e) });
+    }
+  };
+`;
 
-async function inflate(data, outSize) {
-  const ds = new DecompressionStream('deflate-raw');
-  const stream = new Blob([data]).stream().pipeThrough(ds);
-  const out = new Uint8Array(await new Response(stream).arrayBuffer());
-  return out;
+async function unzip(buf) {
+  const t0 = performance.now();
+  return await new Promise((resolve, reject) => {
+    const w = new Worker(URL.createObjectURL(
+      new Blob([UNZIP_WORKER_SRC], { type: 'application/javascript' })));
+    w.onmessage = (ev) => {
+      w.terminate();
+      if (ev.data.error) reject(new Error(ev.data.error));
+      else {
+        dbg('unzip (worker):', ev.data.files.length, 'files in',
+            (performance.now() - t0).toFixed(0) + 'ms');
+        resolve(ev.data.files);
+      }
+    };
+    w.onerror = (ev) => {
+      w.terminate();
+      reject(new Error('unzip worker: ' + (ev.message || 'failed')));
+    };
+    w.postMessage(buf);   // structured clone (the bytes are cached after)
+  });
 }
 
 // ---------------------------------------------------------------------------
