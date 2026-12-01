@@ -455,10 +455,12 @@ pub fn parse_pack() -> Option<LoadedPack> {
         map.heightmap.is_some()
     );
 
-    // first bus directory wins
+    // first bus directory wins (packer 0.5 writes the full "buses/bus0"
+    // path, older packs the bare "bus0" id — accept both)
     let bus = manifest.buses.first().and_then(|id| {
-        let bus_json = files_map.get(&format!("buses/{id}/bus.json"))?;
-        let parts_json = files_map.get(&format!("buses/{id}/parts.json"))?;
+        let dir = format!("buses/{}", id.trim_start_matches("buses/"));
+        let bus_json = files_map.get(&format!("{dir}/bus.json"))?;
+        let parts_json = files_map.get(&format!("{dir}/parts.json"))?;
         let def: BusDef = serde_json::from_slice(bus_json.as_slice()).ok()?;
         let parts: Vec<PartDef> = serde_json::from_slice(parts_json.as_slice()).ok()?;
         dlog!(
