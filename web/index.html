@@ -369,8 +369,10 @@ init().catch((err) => {
     if (packUrl) {
       say('downloading pack …');
       await handlePackBytes(await fetchPackUrl(packUrl), packUrl.split('/').pop());
-    } else if (!noCache) {
-      const cached = await cacheGet();
+    } else {
+      // ?nocache skips the cached pack (stale-pack reload) but the hosted
+      // sample still auto-loads for a fresh start
+      const cached = noCache ? null : await cacheGet();
       if (cached) {
         dbg('idb cache hit:', cached.name, cached.bytes.byteLength, 'bytes');
         say('loading cached pack …');
