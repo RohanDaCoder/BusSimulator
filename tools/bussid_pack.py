@@ -1140,6 +1140,7 @@ class SceneExporter:
                 roots.append(pid)
 
         skipped = 0
+        n_ghost = 0
 
         def subtree_xz_extent(tr, tf, depth=0):
             """World XZ bbox of a transform subtree (no mesh reads — cheap)."""
@@ -1181,7 +1182,7 @@ class SceneExporter:
             )
 
         def visit(go, tf):
-            nonlocal skipped
+            nonlocal skipped, n_ghost
             tr = go_transform(go)
             if tr is None:
                 return
@@ -1245,7 +1246,18 @@ class SceneExporter:
                     )
                 break
 
-            if mptr is not None and mptr.path_id:
+            # GOs with a MeshFilter but no MeshRenderer are not drawn by the
+            # game either (static-batching leftovers, editor junk) — skipping
+            # their mesh avoids white overlays over the textured originals
+            # (their children are still visited below)
+            has_rend = any(
+                c.type.name == "MeshRenderer" and d is not None
+                for c, d in go_components(go)
+            )
+            if not has_rend and mptr is not None and mptr.path_id:
+                n_ghost += 1
+
+            if mptr is not None and mptr.path_id and has_rend:
                 key = self._key(mptr)
                 info = self.meshes.get(key)
                 if info is None and key not in self.meshes:
@@ -1589,8 +1601,9 @@ class SceneExporter:
             name = getattr(go, "m_Name", "") or ""
             if not TRAFFIC_NAME_RE.search(name):
                 continue
-            if name in seen or LIVERY_RE.search(name):
+            if name in seen:
                 continue
+            # (no livery filter here: it excludes car bodies like Xenia_Body)
             seen.add(name)
             mptr = go_mesh_pptr(go)
             if mptr is None or not mptr.path_id:
@@ -1844,9 +1857,18 @@ def cmd_pack(args):
         unity_ver = unity_version_of(env)
         map_apk_name = pick_map_apk(apks, args.map_apk)
         if map_apk_name and map_apk_name != base_name:
-            print(f"loading map APK '{map_apk_name}' …")
+            # The BuildPlayer scenes reference materials/textures in the
+            # d_<region> bundles (cross-APK PPtrs) — load them together so
+            # the scene's materials resolve and the city comes out textured.
+            region_paths = [
+                p for n, p in sorted(apks.items())
+                if n.lower().startswith("d_") and n != map_apk_name
+            ]
+            print(f"loading map APK '{map_apk_name}'"
+                  + (f" + {len(region_paths)} region bundle(s)" if region_paths else "")
+                  + " …")
             del env  # free the base env before the (heavier) map load
-            env_map = UnityPy.load(apks[map_apk_name])
+            env_map = UnityPy.load(apks[map_apk_name], *region_paths)
             map_label = args.map_name or map_apk_name
             map_json = build_scene(env_map, z, "map", args, label=map_label)
             del env_map
