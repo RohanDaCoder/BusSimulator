@@ -89,7 +89,29 @@ impl WorldFeature for PackSceneFeature {
             n_spawned += 1;
         }
 
+        // ---- the road network from the map's own roadside markers ----------
+        // fences, cracks and route signs trace the road the player drives
+        // (the same anchors the packer chains haltes along). Traffic steers
+        // by it, and the solids loop below tests big colliders against it;
+        // the resource is inserted even when empty so a rebuild always
+        // resets the previous map's network.
+        let mut markers = Vec::new();
+        for inst in &map.instances {
+            if crate::world::is_road_marker(inst.name.as_deref().unwrap_or("")) {
+                let t = inst.transform.to_transform();
+                let yaw = 2.0 * t.rotation.y.atan2(t.rotation.w);
+                markers.push((t.translation.x, t.translation.z, yaw));
+            }
+        }
+        let net = crate::world::RoadNetwork::from_markers(markers);
+        dlog!("[scene] road network: {} markers", net.len());
+
         // ---- halte stop zones at the game's own positions ----------------------
+        // The game places a trigger collider (up to ~15 m) on every halte: the
+        // zone the bus may board from. The coinciding entry in `solids` IS
+        // that zone (see the solids loop below) — its radius becomes the
+        // boarding radius so the bus can serve the stop from its own road
+        // lane, exactly like the real game.
         let person = ctx.meshes.add(Mesh::from(Capsule3d::new(0.18, 0.6)));
         ctx.assets.mesh_handles.push(person.clone());
         let person_mat = ctx.add_material(StandardMaterial {
@@ -98,10 +120,20 @@ impl WorldFeature for PackSceneFeature {
         });
         for (i, h) in map.haltes.iter().enumerate() {
             let pos = Vec3::new(-h.pos[0], h.pos[1], h.pos[2]);
+            let radius = map
+                .solids
+                .iter()
+                .filter(|s| {
+                    let dx = s.pos[0] - h.pos[0];
+                    let dz = s.pos[2] - h.pos[2];
+                    dx * dx + dz * dz < 2.5 * 2.5
+                })
+                .map(|s| s.radius)
+                .fold(9.5f32, f32::max);
             ctx.commands
                 .spawn((
                     WorldMarker,
-                    StopZone { index: i },
+                    StopZone { index: i, radius },
                     SpatialBundle::from_transform(Transform::from_translation(pos)),
                 ))
                 .with_children(|s| {
@@ -138,7 +170,37 @@ impl WorldFeature for PackSceneFeature {
         }
 
         // ---- the game's own collider solids (invisible blocking circles) ------
+        // Two exceptions, both about keeping the player's road drivable:
+        // 1. A collider sitting right on a halte or SPBU is that stop's
+        //    interaction zone (its radius feeds the boarding radius above) —
+        //    the bus must be able to reach the stops it serves.
+        // 2. Big colliders (r >= 9) are building footprints and zone
+        //    triggers, exported as circles around the box's diagonal. Those
+        //    circles overshoot their real footprint and would put invisible
+        //    walls across the road — a big circle that reaches the road
+        //    corridor (any road marker) never blocks. Off-road buildings
+        //    keep blocking; small roadside props (trees, posts, shelter
+        //    pieces) always keep blocking.
+        let mut n_zone = 0usize;
+        let mut n_road = 0usize;
         for s in &map.solids {
+            let on_stop = map.haltes.iter().any(|h| {
+                let dx = h.pos[0] - s.pos[0];
+                let dz = h.pos[2] - s.pos[2];
+                dx * dx + dz * dz < 2.5 * 2.5
+            }) || map.spbu.iter().any(|b| {
+                let dx = b.pos[0] - s.pos[0];
+                let dz = b.pos[2] - s.pos[2];
+                dx * dx + dz * dz < 2.5 * 2.5
+            });
+            if on_stop {
+                n_zone += 1;
+                continue;
+            }
+            if s.radius >= 9.0 && net.near_marker(-s.pos[0], s.pos[2], s.radius + 6.0) {
+                n_road += 1;
+                continue;
+            }
             ctx.commands.spawn((
                 WorldMarker,
                 crate::world::Solid { radius: s.radius },
@@ -149,9 +211,16 @@ impl WorldFeature for PackSceneFeature {
                 ))),
             ));
         }
+        if n_zone > 0 || n_road > 0 {
+            dlog!("[scene] {n_zone} stop/fuel zone colliders and {n_road} over-broad building circles board or clear instead of block");
+        }
 
-        // ---- AI traffic with the game's own models ------------------------------
-        let n_traffic = build_traffic(ctx, &map);
+        // ---- AI traffic with the game's own models --------------------------
+        // cars spawn at world-space spots on the road network near the bus
+        // start and are recycled near the player while driving — never
+        // anchored to the camera or the bus (see `update_traffic`).
+        let n_traffic = build_traffic(ctx, &map, &net);
+        ctx.commands.insert_resource(net);
 
         dlog!(
             "[scene] map '{}': {} entities spawned ({} instances, {}+{} solids, \
@@ -257,20 +326,36 @@ fn plain_color(color: Option<[f32; 4]>) -> StandardMaterial {
     }
 }
 
-/// AI traffic: the game's own vehicle models live in the bus' road frame
-/// (lane + ahead distance, see `TrafficCar`), so they follow the player's
-/// road on the real map. Spawn positions are refined every frame by
-/// `update_traffic`.
-fn build_traffic(ctx: &mut WorldCtx, map: &crate::pack::PackMap) -> usize {
+/// AI traffic: the game's own vehicle models placed as WORLD-space cars on
+/// the map's road network ([`crate::world::RoadNetwork`]) around the bus
+/// start. While driving, `update_traffic` steers them along real roads and
+/// recycles them near the player — they are never attached to the bus or
+/// the camera. Maps with (almost) no road markers get no AI traffic.
+fn build_traffic(
+    ctx: &mut WorldCtx,
+    map: &crate::pack::PackMap,
+    net: &crate::world::RoadNetwork,
+) -> usize {
     let Some(pack) = ctx.pack else { return 0 };
     if map.traffic.is_empty() {
         return 0;
     }
+    if net.len() < 8 {
+        dlog!(
+            "[scene] only {} road markers — no AI traffic (nothing to steer by)",
+            net.len()
+        );
+        return 0;
+    }
+    // the pack's own placement of the player bus: traffic spawns on the road
+    // around it, facing along the same road
     let spawn = map.spawn.as_ref();
     let base = spawn
-        .map(|s| Vec3::new(-s.pos[0], s.pos[1], s.pos[2]))
+        .map(|s| Vec2::new(-s.pos[0], s.pos[2]))
         .unwrap_or_default();
-    let base_y = pack.ground_height(base.x, base.z).unwrap_or(base.y) + 0.55;
+    let base_yaw = spawn
+        .map(|s| 2.0 * (-s.rot[1]).atan2(s.rot[3]))
+        .unwrap_or(std::f32::consts::PI);
 
     let count = ctx.config.traffic_count.max(1);
     let per = (count / map.traffic.len()).max(1);
@@ -287,29 +372,41 @@ fn build_traffic(ctx: &mut WorldCtx, map: &crate::pack::PackMap) -> usize {
         let mat = instance_material(ctx, def.texture.as_deref(), def.color);
 
         for k in 0..per {
-            let dir = if (i + k) % 2 == 0 { 1.0 } else { -1.0 };
-            let lane = dir * (2.1 + ((i + k) % 3) as f32 * 0.9);
+            let Some(((x, z), heading)) = net.respawn(base, base_yaw) else {
+                break; // no road spot left to place this car on
+            };
+            let y = pack
+                .ground_height(x, z)
+                .unwrap_or(pack.ground_height(base.x, base.y).unwrap_or(0.0))
+                + 0.05;
             let speed = ctx.config.traffic_speed_kmh / 3.6
                 * (0.8 + ((i * 7 + k * 3) % 5) as f32 * 0.1);
-            let along = -240.0 + ((k * 61 + i * 47) % 480) as f32;
+            let lane = 2.4 + ((i + k) % 3) as f32 * 0.45;
             ctx.commands.spawn((
                 WorldMarker,
                 TrafficCar {
-                    dir,
                     speed,
                     lane,
-                    along,
+                    heading,
+                    lost: 0.0,
                 },
                 PbrBundle {
                     mesh: mesh_handle.clone(),
                     material: mat.clone(),
-                    transform: Transform::from_xyz(base.x + lane, base_y, base.z - along),
+                    transform: Transform {
+                        translation: Vec3::new(x, y, z),
+                        rotation: Quat::from_rotation_y(heading),
+                        ..default()
+                    },
                     ..default()
                 },
             ));
             n_spawned += 1;
         }
     }
-    dlog!("[scene] {} traffic cars from the pack's vehicle models", n_spawned);
+    dlog!(
+        "[scene] {} traffic cars placed on the road network",
+        n_spawned
+    );
     n_spawned
 }

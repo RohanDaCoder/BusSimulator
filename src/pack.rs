@@ -510,8 +510,7 @@ pub fn parse_pack() -> Option<LoadedPack> {
 ///   magic u32 | version u32 | flags u32 (1=normals, 2=uvs)
 ///   vertex_count u32 | index_count u32          <- 20-byte header
 ///   positions f32*3*N [normals f32*3*N] [uvs f32*2*N] indices u32*N
-pub fn parse_bmsh(bytes: &[u8]) -> Option<Mesh> {
-    let rd = |o: usize| -> Option<u32> {
+pub fn parse_bmsh(bytes: &[u8]) -> Option<Mesh> {    let rd = |o: usize| -> Option<u32> {
         Some(u32::from_le_bytes(bytes[o..o + 4].try_into().ok()?))
     };
     if bytes.len() < 20 || rd(0)? != 0x48534D42 {
@@ -597,6 +596,31 @@ pub fn parse_bmsh(bytes: &[u8]) -> Option<Mesh> {
     }
     mesh.insert_indices(Indices::U32(indices));
     Some(mesh)
+}
+
+/// Bounding-box size (x, y, z) of a BMSH mesh — used to spot collider gizmo
+/// parts whose scaled size dwarfs the actual bus.
+pub fn bmsh_size(bytes: &[u8]) -> Option<Vec3> {
+    if bytes.len() < 20 || u32::from_le_bytes(bytes[0..4].try_into().ok()?) != 0x48534D42 {
+        return None;
+    }
+    let nv = u32::from_le_bytes(bytes[12..16].try_into().ok()?) as usize;
+    if nv == 0 || 20 + nv * 12 > bytes.len() {
+        return None;
+    }
+    let mut min = Vec3::splat(f32::MAX);
+    let mut max = Vec3::splat(f32::MIN);
+    for i in 0..nv {
+        let o = 20 + i * 12;
+        let v = Vec3::new(
+            f32::from_le_bytes(bytes[o..o + 4].try_into().ok()?),
+            f32::from_le_bytes(bytes[o + 4..o + 8].try_into().ok()?),
+            f32::from_le_bytes(bytes[o + 8..o + 12].try_into().ok()?),
+        );
+        min = min.min(v);
+        max = max.max(v);
+    }
+    Some(max - min)
 }
 
 /// Decode a PNG or JPEG into a bevy Image (the packer writes opaque map

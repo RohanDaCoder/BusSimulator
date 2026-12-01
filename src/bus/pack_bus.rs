@@ -29,6 +29,11 @@ pub fn build(ctx: &mut BusCtx, loaded: &LoadedPack) {
         None => (ctx.config.bus_start, Quat::from_rotation_y(PI)),
     };
 
+    // SpatialBundle (not a bare Transform): Bevy 0.14 propagates world
+    // transforms only through entities that carry BOTH Transform and
+    // GlobalTransform — a root without GlobalTransform is never propagated
+    // and every mesh under it renders at GlobalTransform::IDENTITY (the
+    // world origin), i.e. the whole bus renders kilometers away.
     let mut root = ctx.commands.spawn((
         BusRoot,
         BusSpec {
@@ -39,23 +44,50 @@ pub fn build(ctx: &mut BusCtx, loaded: &LoadedPack) {
             height: def.dims.height,
             center_offset: def.dims.center.into(),
         },
-        Transform {
-            translation: spawn_pos,
-            rotation: spawn_rot,
+        SpatialBundle {
+            transform: Transform {
+                translation: spawn_pos,
+                rotation: spawn_rot,
+                ..default()
+            },
             ..default()
         },
-        Visibility::default(),
-        InheritedVisibility::default(),
     ));
     let mut built_parts = 0usize;
     let mut skipped_parts = 0usize;
+    let mut skipped_colliders = 0usize;
     root.with_children(|r| {
         for part in &bus.parts {
-            let Some(mesh_handle) = loaded
-                .file(&part.mesh)
-                .and_then(|b| parse_bmsh(b))
-                .map(|m| ctx.meshes.add(m))
-            else {
+            let Some(bytes) = loaded.file(&part.mesh) else {
+                skipped_parts += 1;
+                dlog!("[bus] skip part — file missing '{}'", part.mesh);
+                continue;
+            };
+            // collider gizmos ride along in parts.json as flat slabs scaled
+            // to the collider size (e.g. 8 x 16.6 m on a 2.9 x 14.4 m bus) —
+            // a part bigger than the bus itself is not bodywork
+            if let Some(t) = part.transform.as_ref() {
+                if let Some(sz) = crate::pack::bmsh_size(bytes) {
+                    let sx = sz.x * t.scale[0].abs();
+                    let sy = sz.y * t.scale[1].abs();
+                    let sz = sz.z * t.scale[2].abs();
+                    if sx > def.dims.width * 1.35
+                        || sz > def.dims.length * 1.35
+                        || sy > def.dims.height * 2.5
+                    {
+                        skipped_colliders += 1;
+                        dlog!(
+                            "[bus] skip collider part '{}' ({:.1} x {:.1} x {:.1} m)",
+                            part.mesh,
+                            sx,
+                            sy,
+                            sz
+                        );
+                        continue;
+                    }
+                }
+            }
+            let Some(mesh_handle) = parse_bmsh(bytes).map(|m| ctx.meshes.add(m)) else {
                 skipped_parts += 1;
                 dlog!("[bus] skip part — bad mesh '{}'", part.mesh);
                 continue;
@@ -130,9 +162,10 @@ pub fn build(ctx: &mut BusCtx, loaded: &LoadedPack) {
         spawn_wheel_set(&mut root, ctx.meshes, ctx.materials, ctx.assets, &wheels);
     }
     dlog!(
-        "[bus] pack bus built: {} parts ok, {} skipped, in {} ms",
+        "[bus] pack bus built: {} parts ok, {} skipped, {} colliders, in {} ms",
         built_parts,
         skipped_parts,
+        skipped_colliders,
         t0.elapsed().as_millis()
     );
 }

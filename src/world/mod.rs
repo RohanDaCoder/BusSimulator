@@ -29,30 +29,205 @@ pub struct Solid {
 #[derive(Component)]
 pub struct Passenger;
 
-/// One real halte stop zone, at the position the game's map places it.
+/// One real halte stop zone, at the position the game's map places it. The
+/// boarding radius is the game's own stop-zone collider (see pack_scene).
 #[derive(Component)]
 pub struct StopZone {
     pub index: usize,
+    /// how close the bus must get to board (m)
+    pub radius: f32,
 }
 
 /// One real SPBU (fuel station) zone from the map.
 #[derive(Component)]
 pub struct RefuelZone;
 
-/// A moving AI traffic car using a pack-provided model. It lives in the
-/// bus' road frame: `along` is the signed distance ahead of the player and
-/// `lane` the lateral offset, so on a real curving map traffic follows the
-/// same road the player drives.
+/// A moving AI traffic car using a pack-provided model. Cars live in WORLD
+/// space (their own `Transform`): each frame `update_traffic` steers them
+/// along the map's road network ([`RoadNetwork`]) and recycles the ones the
+/// player left far behind — nothing about them is anchored to the camera or
+/// the bus.
 #[derive(Component)]
 pub struct TrafficCar {
-    /// +1 same direction, -1 oncoming
-    pub dir: f32,
-    /// cruise speed along the road (m/s)
+    /// cruise speed (m/s)
     pub speed: f32,
-    /// lateral offset from the road center (m, right of the bus)
+    /// lateral offset LEFT of the heading (m) — Indonesia drives on the left
     pub lane: f32,
-    /// signed distance ahead of the bus along the road (m)
-    pub along: f32,
+    /// current heading in world space (radians; forward = (sin, cos))
+    pub heading: f32,
+    /// seconds since the car last saw road markers (lost → recycle)
+    pub lost: f32,
+}
+
+/// The map's road network, traced from the pack's own roadside markers
+/// (fences, cracks, route signs — the same anchors the game's halte route
+/// uses). Built from scene instances by `pack_scene` at world build; traffic
+/// cars sample it to steer along real roads. A marker's yaw is the road
+/// direction there (ambiguous by 180° — resolved toward a reference).
+#[derive(Resource, Default, Clone)]
+pub struct RoadNetwork {
+    /// (engine x, engine z, road yaw) per roadside marker
+    pts: Vec<(f32, f32, f32)>,
+    /// uniform grid over `pts`: cell key -> marker indexes
+    grid: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    /// grid cell size in meters
+    cell: f32,
+}
+
+/// Is this scene instance a roadside marker that traces the road network?
+/// Mirrors the packer's ROAD_MARKER_RE.
+pub fn is_road_marker(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.contains("roadfence")
+        || n.contains("roadcrack")
+        || n.contains("signrute")
+        || n.contains("signpertigaan")
+        || n.contains("barikade")
+}
+
+/// Shortest-path angle interpolation.
+fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
+    let d = (b - a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+        - std::f32::consts::PI;
+    a + d * t
+}
+
+/// Tiny LCG for traffic respawn jitter (the engine has no `rand` dep).
+static TRAFFIC_RNG: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+fn traffic_rand() -> f32 {
+    use std::sync::atomic::Ordering;
+    let s = TRAFFIC_RNG.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed);
+    let s = s
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    (s >> 33) as f32 / u32::MAX as f32
+}
+
+impl RoadNetwork {
+    /// Grid a set of (x, z, yaw) road markers for fast neighborhood queries.
+    pub fn from_markers(pts: Vec<(f32, f32, f32)>) -> Self {
+        let cell = 16.0;
+        let mut grid: std::collections::HashMap<(i32, i32), Vec<u32>> =
+            std::collections::HashMap::new();
+        for (i, &(x, z, _)) in pts.iter().enumerate() {
+            grid.entry((x.div_euclid(cell) as i32, z.div_euclid(cell) as i32))
+                .or_default()
+                .push(i as u32);
+        }
+        Self { pts, grid, cell }
+    }
+
+    pub fn len(&self) -> usize {
+        self.pts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pts.is_empty()
+    }
+
+    /// Is any road marker within `r` of (x, z)? Used at build time to test
+    /// whether a big collider's circle reaches the road corridor.
+    pub fn near_marker(&self, x: f32, z: f32, r: f32) -> bool {
+        let r2 = r * r;
+        for gx in ((x - r).div_euclid(self.cell) as i32)..=((x + r).div_euclid(self.cell) as i32)
+        {
+            for gz in ((z - r).div_euclid(self.cell) as i32)
+                ..=((z + r).div_euclid(self.cell) as i32)
+            {
+                for &i in self.grid.get(&(gx, gz)).into_iter().flatten() {
+                    let (mx, mz, _) = self.pts[i as usize];
+                    if (mx - x) * (mx - x) + (mz - z) * (mz - z) <= r2 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Sample the road around (x, z): the centroid of nearby markers, the
+    /// road heading there (marker yaws resolved toward `ref_yaw`, so the
+    /// 180° ambiguity of a fence line never flips the result) and how many
+    /// markers were found. `None` when no marker is in range.
+    pub fn sample(&self, x: f32, z: f32, radius: f32, ref_yaw: f32) -> Option<(Vec2, f32, u32)> {
+        let r2 = radius * radius;
+        let lo = ((x - radius).div_euclid(self.cell) as i32)
+            ..=((x + radius).div_euclid(self.cell) as i32);
+        let lz = ((z - radius).div_euclid(self.cell) as i32)
+            ..=((z + radius).div_euclid(self.cell) as i32);
+        let mut cx = 0.0;
+        let mut cz = 0.0;
+        let mut sy = 0.0;
+        let mut cy = 0.0;
+        let mut n = 0u32;
+        for gx in lo {
+            for gz in lz.clone() {
+                for &i in self.grid.get(&(gx, gz)).into_iter().flatten() {
+                    let (mx, mz, myaw) = self.pts[i as usize];
+                    let dx = mx - x;
+                    let dz = mz - z;
+                    if dx * dx + dz * dz > r2 {
+                        continue;
+                    }
+                    cx += mx;
+                    cz += mz;
+                    // resolve the fence's 180° ambiguity toward the reference:
+                    // the road direction there equals the marker yaw or its
+                    // opposite, whichever points the same way as `ref_yaw`
+                    let delta =
+                        (myaw - ref_yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                            - std::f32::consts::PI;
+                    let resolved = if delta.abs() > std::f32::consts::FRAC_PI_2 {
+                        myaw + std::f32::consts::PI
+                    } else {
+                        myaw
+                    };
+                    sy += resolved.sin();
+                    cy += resolved.cos();
+                    n += 1;
+                }
+            }
+        }
+        if n == 0 {
+            return None;
+        }
+        let heading = sy.atan2(cy);
+        Some((Vec2::new(cx / n as f32, cz / n as f32), heading, n))
+    }
+
+    /// A fresh world-space spawn point for a recycled traffic car: a spot on
+    /// the road 90–240 m from the bus, heading with or against the bus's own
+    /// direction. `None` when the map has no road near either candidate.
+    pub fn respawn(&self, bus: Vec2, bus_yaw: f32) -> Option<((f32, f32), f32)> {
+        let pick = |center: Vec2, heading: f32| -> ((f32, f32), f32) {
+            // with or against the road's (bus-resolved) direction, 50/50
+            let h = if traffic_rand() < 0.5 {
+                heading
+            } else {
+                heading + std::f32::consts::PI
+            };
+            // keep left: the lane offset is left of the car's own heading
+            let d = Vec2::new(h.sin(), h.cos());
+            let left = Vec2::new(d.y, -d.x);
+            let lane = 2.4 + traffic_rand() * 0.9;
+            let p = center + left * lane;
+            ((p.x, p.y), h)
+        };
+        for _ in 0..10 {
+            let ang = traffic_rand() * std::f32::consts::TAU;
+            let dist = 90.0 + traffic_rand() * 150.0;
+            let cand = bus + Vec2::new(ang.sin(), ang.cos()) * dist;
+            if let Some((center, heading, n)) = self.sample(cand.x, cand.y, 26.0, bus_yaw) {
+                if n >= 3 {
+                    return Some(pick(center, heading));
+                }
+            }
+        }
+        // nothing off to the side: fall back to the road around the bus
+        let (center, heading, _) = self.sample(bus.x, bus.y, 40.0, bus_yaw)?;
+        Some(pick(center, heading))
+    }
 }
 
 /// Haltes already served this run (indexes into the pack's halte list).
@@ -143,41 +318,77 @@ pub fn slab(meshes: &mut Assets<Mesh>, w: f32, l: f32) -> Handle<Mesh> {
 // per-frame systems
 // ---------------------------------------------------------------------------
 
-/// Traffic cars drive in the bus' road frame (SimSet::Traffic): each holds a
-/// lane offset and an ahead/behind distance relative to the player, so on a
-/// real map they follow the same road the player drives and are recycled
-/// once they fall too far ahead or behind.
+/// Traffic cars live in WORLD space (SimSet::Traffic): each frame every car
+/// samples the road network around itself, steers toward the local road
+/// heading, eases into its left-hand lane and moves forward under its own
+/// steam. Cars the player leaves ~300 m behind (or that run off the mapped
+/// road) are recycled to a fresh road spot near the bus — so traffic drives
+/// the map's real roads but never follows the camera.
 #[allow(clippy::type_complexity)]
 pub fn update_traffic(
     time: Res<Time>,
-    state: Res<BusState>,
     pack: Res<PackResource>,
+    net: Res<RoadNetwork>,
     bus_q: Query<&Transform, With<BusRoot>>,
     mut cars: Query<(&mut Transform, &mut TrafficCar), Without<BusRoot>>,
 ) {
+    if net.is_empty() || cars.is_empty() {
+        return;
+    }
     let Ok(bus) = bus_q.get_single() else { return };
-    let dt = time.delta_seconds();
-    let fwd = bus.forward();
-    let right = bus.right();
+    let dt = time.delta_seconds().min(0.1);
+    let bus_yaw = 2.0 * bus.rotation.y.atan2(bus.rotation.w);
+    let bus_xz = bus.translation.xz();
     let ground = |x: f32, z: f32| {
         pack.0
             .as_ref()
             .and_then(|p| p.ground_height(x, z))
-            .unwrap_or(bus.translation.y)
+            .unwrap_or(0.0)
     };
     for (mut t, mut car) in &mut cars {
-        let rel = car.speed * car.dir - state.speed;
-        car.along += rel * dt;
-        if car.along > 260.0 {
-            car.along -= 520.0;
-        } else if car.along < -260.0 {
-            car.along += 520.0;
+        let xz = t.translation.xz();
+        // recycle: too far from the bus, or lost the road for too long
+        if (xz - bus_xz).length_squared() > 300.0 * 300.0 || car.lost > 1.5 {
+            if let Some((pos, heading)) = net.respawn(bus_xz, bus_yaw) {
+                car.heading = heading;
+                car.lost = 0.0;
+                t.translation.x = pos.0;
+                t.translation.z = pos.1;
+            } else {
+                // no road near the bus at all — park the car where it is
+                // (out of sight) and try again next frame
+                car.lost = 0.0;
+                continue;
+            }
         }
-        let pos = bus.translation + fwd * car.along + right * car.lane;
-        let heading = if car.dir > 0.0 { fwd } else { -fwd };
-        t.translation = pos;
-        t.translation.y = ground(pos.x, pos.z) + 0.55;
-        t.rotation = Quat::from_rotation_y(heading.x.atan2(heading.z));
+        // steer along the road: markers around the car set its heading and
+        // pull it laterally into its lane
+        if let Some((center, road_h, n)) = net.sample(t.translation.x, t.translation.z, 26.0, car.heading)
+        {
+            if n >= 2 {
+                car.lost = 0.0;
+                car.heading = lerp_angle(car.heading, road_h, (6.0 * dt).min(1.0));
+                let d = Vec2::new(car.heading.sin(), car.heading.cos());
+                let left = Vec2::new(d.y, -d.x);
+                // lateral error only: distance off the lane line
+                let err = (t.translation.xz() - center).dot(left) - car.lane;
+                let k = (2.5 * dt).min(1.0);
+                t.translation.x -= left.x * err * k;
+                t.translation.z -= left.y * err * k;
+            } else {
+                car.lost += dt;
+            }
+        } else {
+            // off the mapped road (parking lot, unmapped stretch): keep the
+            // heading; a car without marker support for 1.5 s is recycled
+            car.lost += dt;
+        }
+        // move forward under its own steam, in world space
+        let d = Vec2::new(car.heading.sin(), car.heading.cos());
+        t.translation.x += d.x * car.speed * dt;
+        t.translation.z += d.y * car.speed * dt;
+        t.translation.y = ground(t.translation.x, t.translation.z) + 0.05;
+        t.rotation = Quat::from_rotation_y(car.heading);
     }
 }
 
@@ -194,7 +405,11 @@ pub fn check_collisions(
     if state.speed.abs() < 0.5 {
         return;
     }
-    let p = bus_t.translation + bus_t.forward() * (spec.length * 0.45);
+    // the bus nose: local +Z is the model's front (the pack exports Unity
+    // +Z as the engine's +Z), so the nose sits forward of the root
+    let p = bus_t.translation + (bus_t.rotation * Vec3::Z) * (spec.length * 0.45);
+    // signed velocity of the bus (m/s along the nose direction)
+    let vel = bus_t.rotation * Vec3::Z * state.speed;
     for (g, solid) in &solids {
         if solid.radius <= 0.0 {
             continue;
@@ -204,6 +419,12 @@ pub fn check_collisions(
         let dz = q.z - p.z;
         let r = solid.radius + 2.2;
         if dx * dx + dz * dz < r * r {
+            // only an actual impact: skip while the bounce already carries
+            // the bus away from the obstacle (else one graze re-crashes
+            // every frame and spams toasts)
+            if vel.x * dx + vel.z * dz <= 0.0 {
+                continue;
+            }
             state.crashes += 1;
             state.speed = -(state.speed.abs().min(2.0) + 1.0);
             state.money = (state.money - config.crash_cost).max(0);
@@ -279,7 +500,7 @@ pub fn serve_stops(
         let dx = gt.translation().x - bus.translation.x;
         let dz = gt.translation().z - bus.translation.z;
         let d = (dx * dx + dz * dz).sqrt();
-        let stopped = d < 9.5 && state.speed.abs() < 0.6;
+        let stopped = d < zone.radius && state.speed.abs() < 0.6;
         if stopped {
             state.dwell = 1.1;
             let waiting = children

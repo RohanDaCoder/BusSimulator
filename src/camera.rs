@@ -23,11 +23,12 @@ pub fn update_camera(
     let p = bus_t.translation;
 
     match mode.0 {
-        // chase: behind and above the bus, smoothed
+        // chase: behind and above the bus, smoothed. Local +Z is the bus
+        // model's nose (see drive_bus), so "behind the bus" is -Z of it.
         0 => {
-            let back = bus_t.back();
-            let want = p + back * (spec.length * 1.15 + 6.0) + Vec3::Y * (spec.height * 1.35 + 2.6);
-            let look = p + bus_t.forward() * 12.0 + Vec3::Y * 1.8;
+            let fwd = bus_t.rotation * Vec3::Z;
+            let want = p - fwd * (spec.length * 1.15 + 6.0) + Vec3::Y * (spec.height * 1.35 + 2.6);
+            let look = p + fwd * 12.0 + Vec3::Y * 1.8;
             if cam_t.translation == Vec3::ZERO {
                 cam_t.translation = want;
             } else {
@@ -36,12 +37,14 @@ pub fn update_camera(
             }
             cam_t.look_at(look, Vec3::Y);
         }
-        // driver: in the cab just behind the windshield
+        // driver: in the cab just behind the windshield — front half of the
+        // bus (+Z), right-hand seat (Indonesian right-hand drive)
         1 => {
-            let local = Vec3::new(-0.45, spec.height * 0.52, -spec.length * 0.29);
+            let local = Vec3::new(-0.45, spec.height * 0.52, spec.length * 0.29);
             let world = bus_t.rotation * local + p;
+            let fwd = bus_t.rotation * Vec3::Z;
             cam_t.translation = world;
-            cam_t.look_at(world + bus_t.forward() * 30.0 + Vec3::Y * (-1.2), Vec3::Y);
+            cam_t.look_at(world + fwd * 30.0 + Vec3::Y * (-1.2), Vec3::Y);
         }
         // cinematic: fixed tripods every ~400 m
         _ => {
