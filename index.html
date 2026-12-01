@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bus Simulator Indonesia — Web Engine</title>
+<script>
+  // set before any module runs so wasm main() can pick it up (?debug=1)
+  window.__BUSDEBUG1 = new URLSearchParams(location.search).has('debug');
+</script>
+  <script type="module" crossorigin src="./assets/index-RdZtYEBd.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DMwBedgz.css">
+</head>
+<body>
+
+<div id="boot">
+  <div class="box">
+    <div id="bootmsg">Loading bus simulator&hellip;</div>
+    <div class="bar"><i></i></div>
+    <div class="status" id="bootstatus"></div>
+  </div>
+</div>
+
+<div id="packbar" class="hidden">
+  <span class="title">BUS SIMULATOR</span>
+  <span class="status" id="packstatus">no pack loaded — the engine ships no content (build your .bspk from your own XAPK)</span>
+  <span class="grow"></span>
+  <label class="btn" for="packfile">Load .bspk pack</label>
+  <input type="file" id="packfile" accept=".bspk,.zip">
+  <form id="urlform">
+    <input type="text" id="packurl" placeholder="https://…/pack.bspk" spellcheck="false">
+    <button type="submit">Load URL</button>
+  </form>
+  <button type="button" id="clearbtn" title="forget cached pack">Clear</button>
+  <button type="button" id="hidebtn" title="hide bar (reload page to show again)">✕</button>
+</div>
+
+<div id="preview" class="hidden">
+  <canvas id="previewCanvas"></canvas>
+  <div id="previewTitle">pack preview</div>
+</div>
+
+<div id="hint">Enter — drive &nbsp;•&nbsp; W/S/A/D — drive &nbsp;•&nbsp; H — horn &nbsp;•&nbsp; C — camera &nbsp;•&nbsp; R — reset &nbsp;•&nbsp; M — mute</div>
+
+</body>
+</html>
