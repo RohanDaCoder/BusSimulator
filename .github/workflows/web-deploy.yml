@@ -1,7 +1,8 @@
 name: web-deploy
 
-# Build the wasm engine + web shell and publish to the gh-pages branch
-# (the live site). Keeps deploys reproducible without a local toolchain.
+# Build the wasm engine + the Vite web app and publish to the gh-pages branch
+# (the live site) via peaceiris/actions-gh-pages. The hosted sample.bspk
+# (auto-loaded on fresh visits) is carried over from the current gh-pages.
 on:
   push:
     branches: [main]
@@ -33,15 +34,22 @@ jobs:
       - name: Install wasm-bindgen 0.2.130 (pinned in Cargo.toml)
         run: cargo install wasm-bindgen-cli --version 0.2.130
 
-      - name: Assemble dist
+      - name: wasm-bindgen (ES module for the Vite app)
         run: |
-          mkdir -p dist
-          wasm-bindgen --target web --out-name bussid --out-dir dist \
+          wasm-bindgen --target web --out-name bussid --out-dir web/src/engine \
             target/wasm32-unknown-unknown/release/bussid.wasm
-          cp web/index.html dist/index.html
-          ls -la dist
 
-      - name: Preserve sample.bspk from the current gh-pages (demo pack)
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Bun install + typecheck + build (Vite)
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run fmt:check
+          bun run build
+
+      - name: Carry the hosted sample.bspk over from gh-pages (demo pack)
         run: |
           # a plain `git fetch origin gh-pages` only writes FETCH_HEAD, never
           # the remote-tracking ref — force the refspec so `git show
@@ -54,16 +62,12 @@ jobs:
             echo "no sample.bspk on gh-pages yet — deploying engine only"
           fi
 
-      - name: Deploy to gh-pages (orphan root commit, no history)
-        run: |
-          cd dist
-          git init -q .
-          git config user.name "ci"
-          git config user.email "ci@users.noreply.github.com"
-          git add -A
-          git commit -qm "deploy: web engine build ${GITHUB_SHA::7}"
-          # the token is the PASSWORD (x-access-token user) — using it as the
-          # username makes git prompt for a password and die in CI
-          git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:gh-pages
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Deploy to gh-pages (peaceiris, orphan root commit)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: dist
+          force_orphan: true
+          commit_message: "deploy: web app build ${{ github.sha }}"
+          user_name: ci
+          user_email: ci@users.noreply.github.com

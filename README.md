@@ -119,18 +119,45 @@ components, systems and lifecycle. Content plugs in through registries.
       hud.rs        HudPlugin — menu, HUD, toasts
       input.rs      InputPlugin — menu/drive keys
 
+    web/           the Vite + TypeScript app around the wasm engine
+      index.html     Vite entry (boot overlay, pack bar, preview card)
+      src/           boot flow, worker unzip, IDB cache, pack pipeline,
+                     audio layer, debug handles
+      src/preview/   Babylon.js 9 pack preview (bus showcase at the menu,
+                     parsed straight from the pack's .bmsh/.png data)
+      vite.config.ts / tsconfig.json / biome.json
+
 **Rebalance the game** — every economy value lives in `config.rs` as engine
 fallback and in the pack's `gameplay.json`; per-frame systems join the
 ordered `SimSet` phases from `state.rs`.
 
 ## Build from source
 
-    cargo build --release --target wasm32-unknown-unknown
-    wasm-bindgen --target web --out-name bussid --out-dir dist \
-      target/wasm32-unknown-unknown/release/bussid.wasm
-    cp web/index.html dist/
+Rust side (wasm-bindgen pinned to 0.2.130 — see Cargo.toml):
 
-(wasm-bindgen pinned to 0.2.130 — see Cargo.toml.)
+    cargo build --release --target wasm32-unknown-unknown
+    wasm-bindgen --target web --out-name bussid --out-dir web/src/engine \
+      target/wasm32-unknown-unknown/release/bussid.wasm
+
+(no local Rust toolchain? fetch the generated module from the live site
+into `web/src/engine/` for front-end work — CI regenerates it on deploy)
+
+Web app (bun — typecheck / format / build):
+
+    cd web
+    bun install
+    bun run dev        # vite dev server (drop a sample.bspk in web/public/)
+    bun run typecheck  # tsc --noEmit
+    bun run fmt        # biome check --write (fmt + lint + import order)
+    bun run build      # vite build -> dist/
+
+CI (web-deploy.yml) builds both on every push to main and publishes dist/
+to gh-pages via peaceiris/actions-gh-pages, carrying the hosted sample.bspk
+over automatically.
+
+The `.agents/skills/` tree ships 80+ gamedev agent skills (bevy-ecs,
+game-ui-ux, performance-optimization, …) — see `.agents/skills/` and use
+the relevant one before touching that domain.
 
 ## Legal
 
