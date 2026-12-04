@@ -21,17 +21,33 @@ func _ready() -> void:
 	_t0 = Time.get_ticks_msec() / 1000.0
 
 
-default_func_dlog_placeholder
-
-
-placeholder_more
+func dlog(msg: String) -> void:
+	if not enabled:
+		return
+	_lines.append({"t": _elapsed(), "msg": msg})
+	if _lines.size() > MAX_LINES:
+		_lines.remove_at(0)
+	print(msg)
 
 
 func set_stat(key: String, value) -> void:
 	stats[key] = value
 
 
-placeholder_dump
+## Everything a bug report needs (matches the Rust dump() layout).
+func dump() -> String:
+	var out := ""
+	out += "BUS SIM DEBUG  (F3 overlay - F4 log - --debug)\n"
+	out += "time: %.2fs after debug init\n\n" % _elapsed()
+	var keys := stats.keys()
+	keys.sort()
+	for k: String in keys:
+		out += "%s: %s\n" % [k, str(stats[k])]
+	out += "\nrecent log:\n"
+	for l in _lines:
+		out += "[%8.2fs] %s\n" % [float(l["t"]), l["msg"]]
+	return out
+
 
 func recent_lines() -> Array[Dictionary]:
 	return _lines
