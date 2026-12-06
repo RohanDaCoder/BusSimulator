@@ -62,8 +62,9 @@ recent log tail).
 ## Development (CLI only — no editor needed)
 
 ```sh
-godot --headless --path game --import        # first: class cache
-godot --headless --path game res://tests/test_scene.tscn   # 66 checks, exit-code gate
+python3 tools/font_build.py   # first: UI fonts (generated, never committed — needs fonttools)
+godot --headless --path game --import        # then: class cache
+godot --headless --path game res://tests/test_scene.tscn   # 65 checks, exit-code gate
 godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk
 ```
 

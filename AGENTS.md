@@ -17,12 +17,19 @@ GODOT=Godot_v4.7.2-stable_linux.x86_64   # download once:
 **After any script change, run the checks in this order:**
 
 ```sh
+# 0. UI fonts are GENERATED (never committed — gitignored like the packs,
+#    the repo stays 100% text; a fresh clone or CI needs this once or every
+#    label falls back to Godot's default font and the fonts-loaded check
+#    fails):
+pip install fonttools && python3 tools/font_build.py
+
 # 1. import (MANDATORY first on a fresh clone or after adding files:
 #    without it there is no .godot/global_script_class_cache.cfg and
 #    NOTHING that references a class_name can even parse)
 $GODOT --headless --path game --import
 
-# 2. full test suite (66 checks: parse-every-script, BMSH/RoadNetwork
+# 2. full test suite (65 checks headless, 68 with a real --bspack: parse-every-script,
+#    BMSH/RoadNetwork
 #    units, synthetic-pack pipeline, app boot, drive smoke; exit code is
 #    meaningful — quit(1) on any failure)
 $GODOT --headless --path game res://tests/test_scene.tscn
@@ -92,6 +99,46 @@ The bugs these rules fixed once already — they stay fixed:
   identical traffic streams.
 - **GDScript Dictionaries cannot be null.** `sample()/respawn()` return
   `{}`; callers test `is_empty()`.
+
+## 3b. UI ("papan tujuan" design system)
+
+The whole HUD is one design system, not per-screen styling. Everything in
+`game/scenes/hud/` — tokens and rules live in `ui_theme.gd`'s header comment.
+
+- **One Theme, built in code** (`ui_theme.gd::get_theme()`), assigned to the
+  HUD root Control; children inherit. New look = a type variation in the
+  theme file (`set_type_variation` + per-variation items), NOT per-node
+  `add_theme_*_override` sprawl. hud.gd overrides layout only: anchors,
+  alignment, focus.
+- **Fonts are generated artifacts, not committed** (`tools/font_build.py`:
+  pinned google/fonts sources + sha256 pins, fonttools instancing, and the
+  bakes below; deterministic — head.modified is pinned because fontTools
+  stamps it with the save time). Fresh clone / CI: `pip install fonttools
+  && python3 tools/font_build.py` before `--import`. Readouts use Saira
+  SemiBold with **tabular figures baked into the font** (`tools/font_tnum.py`
+  — Godot has no per-label `tnum`); the LED strips use the Condensed
+  SemiBold with **letter tracking baked in** (`tools/font_tracking.py` —
+  Godot 4.7 has NO letter-spacing property on FontFile/Label; do not go
+  looking for one).
+- **Palette roles are semantic** (livery blue chrome, bus-body white,
+  sign amber = destination/live data ONLY, rubber-black sign beds, livery
+  red = edge stripe + warnings only). Do not use amber or red decoratively.
+- **Layout traps found by probe** (`tests/ui_rect_probe.tscn` — run it to
+  dump real rects):
+  - a standalone (non-container) Control tracks its minimum size, but the
+    BOTTOM/TOP presets do NOT set the grow direction — after
+    `set_anchors_and_offsets_preset(PRESET_BOTTOM_*)` you must set
+    `grow_vertical = GROW_DIRECTION_BEGIN` or the panel grows DOWN off-screen.
+  - an autowrapping Label inside an HBox collapses its minimum width to one
+    character (a 1-px vertical text column). Give it `custom_minimum_size.x`
+    or use `text_overrun_behavior` for single-line values.
+  - `Control` parents do not propagate children's min sizes: size any clip
+    wrapper explicitly (see LedWrap).
+- **Copy is Indonesian-first with quiet English clarifiers** (street-sign
+  bilingual), `km/jam`, `Rp 50.000` dot separators (`Game.fmt_rp` — use it
+  for every rupiah string). Keyboard-first focus rule: while nothing can
+  drive, the path field holds focus; once a pack can drive, release it so
+  Enter starts the bus (see hud.gd `refresh_menu`).
 
 ## 4. GDScript pitfalls found the hard way (4.7.2)
 

@@ -2,6 +2,10 @@
 game/.godot/
 game/builds/
 
+# UI fonts (generated from pinned sources by tools/font_build.py, like the
+# packs: the repo stays 100% text; CI rebuilds them before --import)
+game/fonts/
+
 # pack builder artifacts (the engine ships no content — see AGENTS.md)
 *.bspk
 __pycache__/

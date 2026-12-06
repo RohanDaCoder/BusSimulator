@@ -14,6 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Build UI fonts (generated, never committed)
+        run: |
+          pip install fonttools
+          python3 tools/font_build.py
       - name: Install Godot (CLI only, never the editor GUI)
         run: |
           curl -sL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
@@ -50,6 +54,10 @@ jobs:
           curl -sL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
           unzip -q templates.tpz -d /tmp/templates
           mv /tmp/templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+      - name: Build UI fonts (generated, never committed)
+        run: |
+          pip install fonttools
+          python3 tools/font_build.py
       - run: godot --headless --path game --import
       - name: Export (Linux + Windows Desktop presets)
         run: |
