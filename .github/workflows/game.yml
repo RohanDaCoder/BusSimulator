@@ -1,75 +1,24 @@
 name: game
 
+# CI for trunk pushes and PRs: the shared test gate (see gate.yml).
+# Releases are NOT here — pushing a v* tag runs release.yml instead, which
+# re-runs this gate and then exports + publishes. Keep it that way: trunk CI
+# stays cheap, release work only runs on tags.
+
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 
-env:
-  GODOT_VERSION: "4.7.2"
+permissions: {}
+
+concurrency:
+  group: game-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build UI fonts (generated, never committed)
-        run: |
-          pip install fonttools
-          python3 tools/font_build.py
-      - name: Install Godot (CLI only, never the editor GUI)
-        run: |
-          curl -sL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
-          unzip -q godot.zip
-          chmod +x "Godot_v${GODOT_VERSION}-stable_linux.x86_64"
-          mkdir -p "$HOME/.local/bin"
-          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$HOME/.local/bin/godot"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Import project (global class cache — without it nothing parses)
-        run: godot --headless --path game --import
-      - name: Test suite (parse-every-script + units + synthetic pack + app boot; exit-code gate)
-        run: godot --headless --path game res://tests/test_scene.tscn
-      - name: No Python-style def leaked into GDScript
-        run: "! grep -rn '^[[:space:]]*def ' game/"
-
-  export:
-    # release builds on tags only (needs the export templates, ~1 GB)
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
-    runs-on: ubuntu-latest
+  gate:
+    name: gate
+    uses: ./.github/workflows/gate.yml
     permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Godot + export templates
-        run: |
-          curl -sL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
-          unzip -q godot.zip
-          chmod +x "Godot_v${GODOT_VERSION}-stable_linux.x86_64"
-          mkdir -p "$HOME/.local/bin"
-          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$HOME/.local/bin/godot"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
-          curl -sL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
-          unzip -q templates.tpz -d /tmp/templates
-          mv /tmp/templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
-      - name: Build UI fonts (generated, never committed)
-        run: |
-          pip install fonttools
-          python3 tools/font_build.py
-      - run: godot --headless --path game --import
-      - name: Export (Linux + Windows Desktop presets)
-        run: |
-          mkdir -p game/builds
-          godot --headless --path game --export-release "Linux"
-          godot --headless --path game --export-release "Windows Desktop"
-          ls -la game/builds
-      - uses: actions/upload-artifact@v4
-        with:
-          name: BusSimulator-builds
-          path: game/builds/*
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            game/builds/*
+      contents: read

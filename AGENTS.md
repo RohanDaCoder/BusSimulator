@@ -5,6 +5,30 @@ Windows). The previous Bevy/wasm web engine was removed — see "The web
 decision" below. Everything below is enforceable from the CLI; the editor
 GUI is never needed and never to be opened by an agent.
 
+## 0. Non-negotiables
+
+- **English only, forever.** Every reply to the user, commit message,
+  code comment, doc, and CI log is in English. Chinese is forbidden in
+  all of them.
+- **Every game change ships visual proof.** After changing or doing
+  anything game related, run the game and attach the final in-game
+  screenshots to the user (the visual-check command in §1), so nobody has
+  to install the game to verify the result. A gameplay/UI/visual change
+  without attached screenshots is NOT done.
+- **UI changes get machine-reviewed.** After modifying UI, additionally
+  verify the screenshots with the VLM model if it is available on the
+  running platform (zcode), and report what it saw, before declaring
+  the work done.
+- **Git identity:** every commit is authored and committed as
+  `RohanDaCoder <102975537+RohanDaCoder@users.noreply.github.com>` — set
+  it repo-local (`git config user.name RohanDaCoder; git config user.email
+  102975537+RohanDaCoder@users.noreply.github.com`) on a fresh clone;
+  CI's pages.yml commits are the one exception (github-actions[bot]).
+- **Releases are tag-based only** (§8): `git tag vX.Y.Z && git push
+  origin vX.Y.Z` → release.yml gates, exports Windows + Linux, and
+  publishes the GitHub Release. Never publish a release by hand or from
+  a branch push.
+
 ## 1. The CLI is the only interface (always)
 
 Every workflow below is a shell command. Godot 4.7.2 stable is pinned:
@@ -56,9 +80,11 @@ DISPLAY=:99 $GODOT --path game --rendering-method gl_compatibility \
 `--rendering-method gl_compatibility` is only for software GL (Xvfb/CI has
 no Vulkan); the project itself is Forward+.
 
-**Export (release):** templates at
-`~/.local/share/godot/export_templates/4.7.2.stable/`, then
-`$GODOT --headless --path game --export-release "Linux" builds/…`.
+**Export (release):** CI does it — pushing a `v*` tag runs release.yml
+(gate → export → publish, §8). For a local export, unpack the export
+templates into `~/.local/share/godot/export_templates/4.7.2.stable/`
+first (CI's setup-godot step does this for you), then
+`$GODOT --headless --path game --export-release "Windows Desktop"`.
 
 ## 2. Zero content (reVC model) — unchanged from the old engine
 
@@ -207,3 +233,48 @@ Before touching Godot code, read the matching skill in
 `godot-3d-gamedev`, `godot-physics`, `godot-camera`, `godot-export`,
 `godot-gdscript-headless-testing`, `godot-multiplayer`. Their pitfalls
 lists are the reason half of section 4 exists.
+
+Tooling skills (same place, tracked in `skills-lock.json` — `npx skills
+install` restores them on a fresh clone):
+
+- **`github-actions-hardening`, `github-actions-efficiency`,
+  `github-actions-templates`** — read before editing anything in
+  `.github/workflows/` (their rules are restated in §8).
+- **`gh-cli`** — GitHub operations go through the `gh` CLI (auth, runs,
+  releases, api), not unauthenticated curl; tokens are used via `gh`
+  only, never embedded in remotes or URLs.
+- **`frontend-design`** — read before any UI work in `game/scenes/hud/`
+  (§3b is the distilled result of the first pass).
+
+## 8. CI & releases (tag-based)
+
+Three workflows, one shared gate — do not duplicate steps between them:
+
+- **gate.yml** — the reusable `workflow_call` test gate: font build →
+  `--import` → `tests/test_scene.tscn` → def-grep. It exists exactly
+  once; the callers below `uses:` it, so the steps can never drift.
+- **game.yml** — trunk pushes + PRs, nothing else: calls the gate,
+  concurrency-cancels superseded runs. No exports, no releases here.
+- **release.yml** — `push: tags: v*` ONLY: gate → export
+  ("Windows Desktop" + "Linux" presets via chickensoft-games/setup-godot
+  with `include-templates`) → publish via softprops/action-gh-release
+  (`generate_release_notes`, `fail_on_unmatched_files`, SHA256SUMS.txt).
+  Hyphenated tags (`v0.7.0-beta.1`) publish as prereleases.
+- **pages.yml** — regenerates the gh-pages landing page on tags
+  (sample.bspk stays as-is; commits as github-actions[bot]).
+
+Rules for anyone editing these files (from the github-actions skills):
+
+- **Every `uses:` is pinned to a full 40-char commit SHA** with a
+  `# vX.Y.Z` trailing comment for humans and Dependabot. Tags and
+  branches are mutable — never pin to them.
+- **Least privilege:** top-level `permissions: {}`; only jobs that must
+  write declare it (release.yml `publish` and pages.yml `deploy`:
+  `contents: write`). Project code (font build, import, export, test
+  scene) runs only in `contents: read` jobs.
+- **Never interpolate `${{ github.event.* }}` into `run:`** — untrusted
+  data goes through an `env:` var, read quoted in the shell.
+- **`persist-credentials: false`** on every checkout that doesn't push.
+- Releasing: push the tag, then `gh run watch` the release run, then
+  `gh release view vX.Y.Z` — the assets must include both zips plus
+  SHA256SUMS.txt.

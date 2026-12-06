@@ -1,0 +1,53 @@
+name: gate
+
+# The reusable test gate, shared by game.yml (pushes + PRs) and release.yml
+# (tags). Kept as a workflow_call so the two callers can never drift apart:
+# the font build, the class-cache import, the test scene, and the def-grep
+# exist exactly once.
+#
+# Hardening: every action is SHA-pinned (keep the # vX comment for humans and
+# Dependabot), checkout never persists its token, and the job runs with
+# contents: read only — nothing here publishes anything.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  test:
+    name: gate (fonts + import + tests + def-grep)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Build UI fonts (generated, never committed)
+        run: |
+          pip install fonttools
+          python3 tools/font_build.py
+
+      - name: Setup Godot (plain GDScript build, no .NET)
+        uses: chickensoft-games/setup-godot@ac93246ea68518a384c1c280a496e5989341f2f6 # v2.4.3
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          use-dotnet: false
+
+      - name: Import project (global class cache — nothing parses without it)
+        run: godot --headless --path game --import
+
+      - name: Test suite (parse-every-script + units + synthetic pack + app boot; exit-code gate)
+        run: godot --headless --path game res://tests/test_scene.tscn
+
+      - name: No Python-style def leaked into GDScript
+        run: "! grep -rn '^[[:space:]]*def ' game/"
