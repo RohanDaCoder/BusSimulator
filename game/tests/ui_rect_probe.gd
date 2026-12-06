@@ -13,12 +13,9 @@ const LONG_TEXT := "Cannot load this pack — map instances[0] ('Rumah_12'): " \
 
 func _ready() -> void:
 	var mode_labels := false
-	var path := ""
-	for a in OS.get_cmdline_user_args():
-		if a.begins_with("--bspack="):
-			path = a.substr("--bspack=".length())
-		if a == "--labels":
-			mode_labels = true
+	var path := Game.arg_value("--bspack=")
+	if "--labels" in Game.args:
+		mode_labels = true
 	if mode_labels:
 		_label_probe()
 		return

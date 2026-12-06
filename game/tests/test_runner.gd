@@ -26,7 +26,7 @@ func _ready() -> void:
         _unit_road_network()
         _fixture_pack()
         _run_invalid_packs()
-        if _arg_value("--bspack=") != "":
+        if Game.arg_value("--bspack=") != "":
                 _run_real_pack_integration()
         else:
                 # UI flow first (screens, focus, auto-close of the load screen),
@@ -47,13 +47,6 @@ func _check(name: String, ok: bool) -> void:
 func _finish() -> void:
         print("=== %d checks, %d failed ===" % [_checks, _fails])
         get_tree().quit(1 if _fails > 0 else 0)
-
-
-func _arg_value(prefix: String) -> String:
-        for a in OS.get_cmdline_user_args():
-                if a.begins_with(prefix):
-                        return a.substr(prefix.length())
-        return ""
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +94,7 @@ func _unit_bmsh() -> void:
                 Vector3(-1.0, 0.0, -1.0), Vector3(1.0, 0.0, -1.0),
                 Vector3(1.0, 0.0, 1.0), Vector3(-1.0, 0.0, 1.0),
         ]
-        var mesh := BspkPack.parse_bmsh(_bmsh_bytes(3, quad, [0, 1, 2, 0, 2, 3]))
+        var mesh := Bmsh.parse(_bmsh_bytes(3, quad, [0, 1, 2, 0, 2, 3]))
         _check("bmsh: mesh built", mesh != null)
         if mesh != null:
                 var arrays := mesh.surface_get_arrays(0)
@@ -111,7 +104,7 @@ func _unit_bmsh() -> void:
                 _check("bmsh: winding flipped for CW front (Bevy is CCW)",
                                 idx.size() == 6 and idx[1] == 2 and idx[2] == 1 and idx[4] == 3 and idx[5] == 2)
 
-        var flat := BspkPack.parse_bmsh(_bmsh_bytes(0, [Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(1, 0, 0)], [0, 1, 2]))
+        var flat := Bmsh.parse(_bmsh_bytes(0, [Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(1, 0, 0)], [0, 1, 2]))
         _check("bmsh: flat-shade path built", flat != null)
         if flat != null:
                 var arrays := flat.surface_get_arrays(0)
@@ -122,11 +115,11 @@ func _unit_bmsh() -> void:
                                 verts.size() == 3 and idx.size() == 3 and idx[0] == 0 and idx[2] == 2)
                 _check("bmsh: flat normal", nrm.size() == 3 and absf(nrm[0].z - 1.0) < 0.01)
 
-        _check("bmsh: bad magic rejected", BspkPack.parse_bmsh(PackedByteArray()) == null)
+        _check("bmsh: bad magic rejected", Bmsh.parse(PackedByteArray()) == null)
         _check("bmsh: truncated rejected",
-                        BspkPack.parse_bmsh(_bmsh_bytes(3, quad, [0, 1, 2, 0, 2, 3]).slice(0, 30)) == null)
+                        Bmsh.parse(_bmsh_bytes(3, quad, [0, 1, 2, 0, 2, 3]).slice(0, 30)) == null)
 
-        var size := BspkPack.bmsh_size(_bmsh_bytes(0, quad, [0, 1, 2]))
+        var size := Bmsh.size(_bmsh_bytes(0, quad, [0, 1, 2]))
         _check("bmsh: bounding box size", absf(size.x - 2.0) < 0.01 and absf(size.z - 2.0) < 0.01)
 
         var t := BspkPack.to_transform({"pos": [1.0, 2.0, 3.0], "rot": [0.0, 0.0, 0.0, 1.0]})
@@ -313,7 +306,7 @@ func _fixture_pack() -> void:
         _check("fixture: ground height (0,0)", absf(p.ground_height(-5.0, 5.0) - 0.0) < 0.01)
         _check("fixture: ground height (edge z)", absf(p.ground_height(-5.0, 15.0) - 100.0) < 0.01)
         _check("fixture: ground height (bilinear center)", absf(p.ground_height(-10.0, 10.0) - 100.0) < 0.01)
-        _check("fixture: collider part flagged by bmsh_size", BspkPack.bmsh_size(p.file("buses/bus0/collider.bmsh")).x > 9.0)
+        _check("fixture: collider part flagged by bmsh_size", Bmsh.size(p.file("buses/bus0/collider.bmsh")).x > 9.0)
 
 
 # ---------------------------------------------------------------------------
@@ -642,7 +635,7 @@ func _run_fixture_app_boot() -> void:
 
 func _run_real_pack_integration() -> void:
         print("=== real pack integration ===")
-        var path := _arg_value("--bspack=")
+        var path := Game.arg_value("--bspack=")
         var p := BspkPack.load_from_path(path)
         _check("real: pack loads", p != null)
         if p == null:

@@ -5,7 +5,7 @@ extends Control
 ## persists to user://settings.cfg through Game, so the choices survive
 ## restarts and the M-key mute stays in sync with the checkbox.
 
-const UiTheme := preload("res://scenes/ui/ui_theme.gd")
+const UiBuilder := preload("res://scenes/ui/ui_builder.gd")
 
 signal closed
 
@@ -27,45 +27,12 @@ func _ready() -> void:
 
 
 func _build() -> void:
-        var dim := ColorRect.new()
-        dim.name = "Dim"
-        dim.color = Color(UiTheme.RUBBER, 0.55)
-        dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-        add_child(dim)
-
-        var host := CenterContainer.new()
-        host.name = "BoardHost"
-        host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-        add_child(host)
-
-        var board := PanelContainer.new()
-        board.name = "Board"
-        board.custom_minimum_size = Vector2(560, 0)
-        host.add_child(board)
-
-        var vb := VBoxContainer.new()
-        vb.add_theme_constant_override("separation", 10)
-        board.add_child(vb)
-
-        var title := Label.new()
-        title.name = "Title"
-        title.theme_type_variation = "PanelTitle"
-        title.text = "SETTINGS"
-        vb.add_child(title)
-
-        var hair := HSeparator.new()
-        hair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-        vb.add_child(hair)
+        var vb := UiBuilder.board(self, "SETTINGS", 560)
 
         # --- audio ------------------------------------------------------------
-        _caption(vb, "AUDIO")
-        var vol_row := HBoxContainer.new()
-        vol_row.add_theme_constant_override("separation", 12)
-        vb.add_child(vol_row)
-        var vol_label := Label.new()
-        vol_label.text = "Master volume"
-        vol_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        vol_row.add_child(vol_label)
+        UiBuilder.caption(vb, "AUDIO")
+        var vol_row := UiBuilder.row(vb, 12)
+        UiBuilder.field_label(vol_row, "Master volume")
         volume_slider = HSlider.new()
         volume_slider.min_value = 0.0
         volume_slider.max_value = 100.0
@@ -73,75 +40,40 @@ func _build() -> void:
         volume_slider.custom_minimum_size = Vector2(220, 20)
         volume_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
         vol_row.add_child(volume_slider)
-        volume_value = Label.new()
-        volume_value.theme_type_variation = "ManifestValue"
-        volume_value.custom_minimum_size = Vector2(52, 0)
-        volume_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-        vol_row.add_child(volume_value)
+        volume_value = UiBuilder.value_label(vol_row, "ManifestValue", 52)
 
-        var mute_row := HBoxContainer.new()
-        vb.add_child(mute_row)
-        var mute_label := Label.new()
-        mute_label.text = "Mute all sound"
-        mute_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        mute_row.add_child(mute_label)
-        mute_check = CheckButton.new()
-        mute_check.toggled.connect(func(on: bool) -> void:
+        mute_check = _toggle_row(vb, "Mute all sound", func(on: bool) -> void:
                         Game.set_muted(on)
                         _refresh())
-        mute_row.add_child(mute_check)
-
-        var hair2 := HSeparator.new()
-        hair2.mouse_filter = Control.MOUSE_FILTER_IGNORE
-        vb.add_child(hair2)
+        UiBuilder.rule(vb)
 
         # --- display ------------------------------------------------------------
-        _caption(vb, "DISPLAY")
-        var fs_row := HBoxContainer.new()
-        vb.add_child(fs_row)
-        var fs_label := Label.new()
-        fs_label.text = "Fullscreen"
-        fs_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        fs_row.add_child(fs_label)
-        fullscreen_check = CheckButton.new()
-        fullscreen_check.toggled.connect(func(on: bool) -> void:
+        UiBuilder.caption(vb, "DISPLAY")
+        fullscreen_check = _toggle_row(vb, "Fullscreen", func(on: bool) -> void:
                         Game.set_fullscreen(on)
                         _refresh())
-        fs_row.add_child(fullscreen_check)
-
-        var vs_row := HBoxContainer.new()
-        vb.add_child(vs_row)
-        var vs_label := Label.new()
-        vs_label.text = "V-Sync"
-        vs_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        vs_row.add_child(vs_label)
-        vsync_check = CheckButton.new()
-        vsync_check.toggled.connect(func(on: bool) -> void:
+        vsync_check = _toggle_row(vb, "V-Sync", func(on: bool) -> void:
                         Game.set_vsync(on)
                         _refresh())
-        vs_row.add_child(vsync_check)
 
-        var spacer := Control.new()
-        spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-        spacer.custom_minimum_size = Vector2(0, 4)
-        spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-        vb.add_child(spacer)
-
-        back_button = Button.new()
-        back_button.text = "Back"
-        back_button.pressed.connect(func() -> void: closed.emit())
-        vb.add_child(back_button)
+        UiBuilder.spacer(vb, 4, true)
+        back_button = UiBuilder.back_button(vb, func() -> void: closed.emit())
 
         volume_slider.value_changed.connect(func(v: float) -> void:
                         Game.set_volume(v / 100.0)
                         _refresh())
 
 
-func _caption(vb: VBoxContainer, text: String) -> void:
-        var lab := Label.new()
-        lab.theme_type_variation = "SectionLabel"
-        lab.text = text
-        vb.add_child(lab)
+## A label + CheckButton row that applies through `apply` on every toggle.
+## The row keeps the default container separation (the original layout).
+func _toggle_row(vb: VBoxContainer, text: String, apply: Callable) -> CheckButton:
+        var r := HBoxContainer.new()
+        vb.add_child(r)
+        UiBuilder.field_label(r, text)
+        var check := CheckButton.new()
+        check.toggled.connect(apply)
+        r.add_child(check)
+        return check
 
 
 ## The screen became visible: pull the current values back from Game (the M

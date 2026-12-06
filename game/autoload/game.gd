@@ -61,8 +61,8 @@ func _ready() -> void:
                 Debug.overlay_visible = true
                 Debug.dlog("[debug] verbose logging ON (--debug)")
         auto_start = "--auto-start" in args
-        var bspack_arg := _arg_value("--bspack=")
-        url_pending = _arg_value("--url=")
+        var bspack_arg := arg_value("--bspack=")
+        url_pending = arg_value("--url=")
         if url_pending != "":
                 download_pack(url_pending)
         elif bspack_arg != "":
@@ -102,18 +102,10 @@ func version() -> String:
 # (gameplay.json "currency_symbol", e.g. "Rp" for an Indonesian pack)
 # ---------------------------------------------------------------------------
 
-## 10000 -> "10,000"; with a symbol set, "Rp 10,000".
+## 10000 -> "10,000"; with a symbol set, "Rp 10,000". The loop lives in
+## Fmt.thousands (the one copy); the currency symbol is PACK content.
 func fmt_money(v: int) -> String:
-        var s := str(v)
-        var out := ""
-        var count := 0
-        for i in range(s.length() - 1, -1, -1):
-                out = s[i] + out
-                count += 1
-                if count % 3 == 0 and i > 0:
-                        out = "," + out
-        var sym := str(cfg.get("currency_symbol", ""))
-        return "%s %s" % [sym, out] if sym != "" else out
+        return Fmt.money(v, str(cfg.get("currency_symbol", "")))
 
 
 # ---------------------------------------------------------------------------
@@ -301,7 +293,9 @@ func apply_display_settings() -> void:
                         DisplayServer.VSYNC_ENABLED if vsync() else DisplayServer.VSYNC_DISABLED)
 
 
-func _arg_value(prefix: String) -> String:
+## The value of a `--key=value` CLI user argument, "" when absent. The ONE
+## copy (main.gd, the test runner and the probe all used to carry their own).
+func arg_value(prefix: String) -> String:
         for a in args:
                 if a.begins_with(prefix):
                         return a.substr(prefix.length())

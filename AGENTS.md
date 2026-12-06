@@ -64,7 +64,7 @@ pip install fonttools && python3 tools/font_build.py
 #    NOTHING that references a class_name can even parse)
 $GODOT --headless --path game --import
 
-# 2. full test suite (120 checks headless, 99 with a real --bspack:
+# 2. full test suite (124 checks headless, 103 with a real --bspack:
 #    parse-every-script, BMSH/RoadNetwork units, synthetic-pack pipeline,
 #    the invalid-pack rejection battery, screen flow incl. the load-screen
 #    auto-close, app boot, drive smoke;
@@ -136,10 +136,12 @@ The bugs these rules fixed once already — they stay fixed:
   the future `MultiplayerSynchronizer` target.
 - **Coordinates: Unity is left-handed, the engine right-handed.** The
   packer exports meshes with X negated and winding reversed for Bevy
-  (CCW); Godot renders CW fronts, so `parse_bmsh` flips the winding one
+  (CCW); Godot renders CW fronts, so `Bmsh.parse` flips the winding one
   more time. `BspkPack.to_transform` mirrors X and conjugates the
   quaternion. Never hand-mirror in gameplay code — always go through
-  these two functions.
+  these two functions. (The pack format is three modules:
+  `BspkPack` container/loader, `BspkValidate` shape checks, `Bmsh`
+  binary codec — plus `Fmt` for the English number formatting.)
 - **The bus model's nose is local +Z**; forward = `(sin(yaw), 0,
   cos(yaw))`; the rotation is rebuilt from `yaw` every frame.
 - **Traffic is deterministic.** `RoadNetwork._rand` is a line-for-line
@@ -168,9 +170,20 @@ design system: tokens and rules live in `ui_theme.gd`'s header comment.
   (`Game.pack_load_failed`). This behavior is test-verified — keep it.
 - **One Theme, built in code** (`ui_theme.gd::get_theme()`), assigned to
   the UI root Control; children inherit. New look = a type variation in
-  the theme file (`set_type_variation` + per-variation items), NOT
-  per-node `add_theme_*_override` sprawl. Screens override layout only:
-  anchors, alignment, focus.
+  the theme file (declared through `_label_variation` — one line per
+  variation, nothing to drift), NOT per-node `add_theme_*_override`
+  sprawl. Screens override layout only: anchors, alignment, focus.
+- **Widgets come from `ui_builder.gd`, the ONE construction vocabulary**
+  (`label` / `field_label` / `value_label` / `caption` / `button` /
+  `menu_button` / `back_button` / `vcol` / `row` / `spacer` / `rule` /
+  `set_text` / the `board()` overlay skeleton). Every builder adds the
+  child itself and returns it — call sites stay one line per widget.
+  Do NOT hand-roll `Label.new()` chains in a screen: the shared look
+  (LiveryButton vernacular, section captions, hairline rules) lives in
+  the builder, not copy-pasted per screen.
+  EXCEPTION — free-anchored widgets (drive-HUD sign/cash/hint, the debug
+  overlay): see the anchored-widget trap below; those few configure
+  themselves before `add_child`.
 - **Fonts are generated artifacts, not committed** (`tools/font_build.py`:
   pinned google/fonts sources + sha256 pins, fonttools instancing, and the
   bakes below; deterministic — head.modified is pinned because fontTools
@@ -218,6 +231,12 @@ design system: tokens and rules live in `ui_theme.gd`'s header comment.
     a `custom_minimum_size.x`.
   - `Control` parents do not propagate children's min sizes: size any clip
     wrapper explicitly (see the title screen's LedWrap).
+  - **an ANCHORED widget must be fully configured BEFORE `add_child`**:
+    calling `set_anchors_and_offsets_preset` (or setting offsets) on a
+    node already inside the tree shifts the laid-out rect by a few px
+    (found by probe: the drive-HUD hint sat 3 px low after a refactor
+    moved its preset after `add_child`). Container children are immune —
+    only free-anchored widgets carry this trap.
   - the tooltip property is `tooltip_text` (`hint_tooltip_text` is Godot 3
     and aborts the calling function on 4.x — one such line once killed
     half a screen build silently).

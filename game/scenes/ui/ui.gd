@@ -19,6 +19,7 @@ extends CanvasLayer
 ## service readouts and always live (also while paused).
 
 const UiTheme := preload("res://scenes/ui/ui_theme.gd")
+const UiBuilder := preload("res://scenes/ui/ui_builder.gd")
 const TitleScreen := preload("res://scenes/ui/screens/title_screen.gd")
 const LoadScreen := preload("res://scenes/ui/screens/load_screen.gd")
 const SettingsScreen := preload("res://scenes/ui/screens/settings_screen.gd")
@@ -57,21 +58,11 @@ func _ready() -> void:
         root.theme = UiTheme.get_theme()
         add_child(root)
 
-        title_screen = TitleScreen.new()
-        title_screen.name = "TitleScreen"
-        root.add_child(title_screen)
-        load_screen = LoadScreen.new()
-        load_screen.name = "LoadScreen"
-        root.add_child(load_screen)
-        settings_screen = SettingsScreen.new()
-        settings_screen.name = "SettingsScreen"
-        root.add_child(settings_screen)
-        pause_menu = PauseMenu.new()
-        pause_menu.name = "PauseMenu"
-        root.add_child(pause_menu)
-        drive_hud = DriveHud.new()
-        drive_hud.name = "DriveHud"
-        root.add_child(drive_hud)
+        title_screen = _screen(TitleScreen, "TitleScreen", root)
+        load_screen = _screen(LoadScreen, "LoadScreen", root)
+        settings_screen = _screen(SettingsScreen, "SettingsScreen", root)
+        pause_menu = _screen(PauseMenu, "PauseMenu", root)
+        drive_hud = _screen(DriveHud, "DriveHud", root)
 
         _build_toast(root)
         _build_debug(root)
@@ -119,6 +110,15 @@ func _process(dt: float) -> void:
 # ---------------------------------------------------------------------------
 # world + screens plumbing
 # ---------------------------------------------------------------------------
+
+## Instantiate + name + mount a screen script (the coordinator's five
+## screens all come up the same way).
+func _screen(script: Script, screen_name: String, root: Control) -> Control:
+        var s: Control = script.new()
+        s.name = screen_name
+        root.add_child(s)
+        return s
+
 
 ## The live world (null without a pack) - only the drive HUD reads it.
 func set_world(w: Node3D) -> void:
@@ -278,12 +278,8 @@ func _build_toast(root: Control) -> void:
         host.alignment = BoxContainer.ALIGNMENT_CENTER
         host.mouse_filter = Control.MOUSE_FILTER_IGNORE
         root.add_child(host)
-        toast_label = Label.new()
-        toast_label.name = "Toast"
-        toast_label.theme_type_variation = "ToastLine"
-        toast_label.text = ""
+        toast_label = UiBuilder.label(host, "", "ToastLine", "Toast")
         toast_label.visible = false
-        host.add_child(toast_label)
 
 
 func _build_debug(root: Control) -> void:

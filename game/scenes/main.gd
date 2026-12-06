@@ -36,7 +36,7 @@ func _ready() -> void:
                 world.bus.test_input = {"fwd": true}
         # --at=X,Z[,YAW]: start the bus somewhere else (visual checks / trailers
         # — the pack spawn is a depot parking bay, facing its wall)
-        var at := _arg_value("--at=")
+        var at := Game.arg_value("--at=")
         if at != "" and world != null and world.bus != null:
                 var parts := at.split(",")
                 if parts.size() >= 2:
@@ -47,7 +47,7 @@ func _ready() -> void:
         # --ui=SCREEN: bring a specific screen up before --shot captures it
         # (visual checks / trailers: title | load | load-error | settings |
         # pause | drive; "drive" itself is just --auto-start)
-        var ui_state := _arg_value("--ui=")
+        var ui_state := Game.arg_value("--ui=")
         if ui_state != "":
                 match ui_state:
                         "load":
@@ -57,7 +57,7 @@ func _ready() -> void:
                                 # status line: re-try the --bspack= that failed
                                 # at boot (its reason lands in the status label)
                                 ui.open_load()
-                                var bad := _arg_value("--bspack=")
+                                var bad := Game.arg_value("--bspack=")
                                 if bad != "":
                                         ui.load_screen.path_edit.text = bad
                                         ui.load_screen.attempt_load()
@@ -69,7 +69,7 @@ func _ready() -> void:
                                         ui.open_pause()
         # --shot=PATH: render a moment, save the viewport, quit (visual checks /
         # trailers — see AGENTS.md; needs a rendering window, not --headless)
-        var shot_path := _arg_value("--shot=")
+        var shot_path := Game.arg_value("--shot=")
         if shot_path != "":
                 _take_shot(shot_path)
 
@@ -141,10 +141,3 @@ func _take_shot(path: String) -> void:
                                 cam.global_position, cam.mode_name() if cam != null else "?"])
         print("[shot] saved ", path)
         get_tree().quit()
-
-
-func _arg_value(prefix: String) -> String:
-        for a in Game.args:
-                if a.begins_with(prefix):
-                        return a.substr(prefix.length())
-        return ""
