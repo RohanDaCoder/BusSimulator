@@ -22,7 +22,7 @@ PACK COMMAND OPTIONS
   --max-instances N    cap map instances, biggest first (default 8000, 0=all)
   --no-audio           skip horn/engine sound extraction
   --no-traffic         skip AI traffic vehicle models
-  --fare / --crash-cost / --start-money / --spbu-cost
+  --fare / --crash-cost / --start-money / --fuel-cost
                        gameplay values written into gameplay.json (defaults
                        are the engine's; set them to match your game)
 
@@ -833,14 +833,14 @@ TRAFFIC_NAME_RE = re.compile(
     r"l300|elf|mobil|angkot|minibus|pickup|pick[-_]up)", re.I)
 
 
-def route_stops(instances, haltes, spacing=450.0, max_hop=70.0):
+def route_stops(instances, stops, spacing=450.0, max_hop=70.0):
     """Roadside bus stops chained along the map's own road markers (fences,
     cracks, route signs). Bussid spawns its roadside passengers procedurally
     along the route — this rebuilds that stop network from the map's own
     placement data, labeling each stop with the nearest real POI.
     Returns the game's own placed stops plus the route stops."""
-    if len(haltes) > 1:
-        return haltes
+    if len(stops) > 1:
+        return stops
     pts = []
     for inst in instances:
         nm = inst.get("name") or ""
@@ -848,11 +848,11 @@ def route_stops(instances, haltes, spacing=450.0, max_hop=70.0):
             p = inst["transform"]["pos"]
             pts.append((p[0], p[1], p[2]))
     if len(pts) < 8:
-        return haltes
+        return stops
     # chain from the map's own placed terminal stop, or the southernmost
     # placed road marker when the map has no fixed stops
-    if haltes:
-        s = haltes[0]["pos"]
+    if stops:
+        s = stops[0]["pos"]
         pos = (s[0], s[2])
     else:
         south = min(pts, key=lambda p: p[2])
@@ -1001,8 +1001,8 @@ class SceneExporter:
         self.n_mesh = 0
         self.n_tex = 0
         self.instances: list[dict] = []
-        self.haltes: list[dict] = []
-        self.spbu: list[dict] = []
+        self.stops: list[dict] = []
+        self.fuel_stations: list[dict] = []
         self.solids: list[dict] = []
         self.traffic: list[dict] = []
         self.spawn: dict | None = None
@@ -1194,17 +1194,17 @@ class SceneExporter:
             # halte / SPBU markers: the game's own named stops. A stop is
             # usually a prop with mesh children, so match the name wherever
             # it appears and dedup nearby hits down to one zone.
-            if HALTE_NAME_RE.search(name) and not near(self.haltes, combined["pos"]):
-                self.haltes.append(
+            if HALTE_NAME_RE.search(name) and not near(self.stops, combined["pos"]):
+                self.stops.append(
                     {
-                        "name": re.sub(r"[_\-]+", " ", name).strip() or "Halte",
+                        "name": re.sub(r"[_\-]+", " ", name).strip() or "Stop",
                         "pos": [round(c, 2) for c in combined["pos"]],
                     }
                 )
-            if SPBU_NAME_RE.search(name) and not near(self.spbu, combined["pos"]):
-                self.spbu.append(
+            if SPBU_NAME_RE.search(name) and not near(self.fuel_stations, combined["pos"]):
+                self.fuel_stations.append(
                     {
-                        "name": re.sub(r"[_\-]+", " ", name).strip() or "SPBU",
+                        "name": re.sub(r"[_\-]+", " ", name).strip() or "Fuel Station",
                         "pos": [round(c, 2) for c in combined["pos"]],
                     }
                 )
@@ -1655,7 +1655,7 @@ def sky_colors_from(render_settings) -> tuple[list | None, list | None]:
     return sky, amb
 
 
-def spawn_from_haltes(haltes):
+def spawn_from_stops(haltes):
     """Player spawn: on the road 18 m before the first halte, facing the
     route. The game itself spawns from its garage; the engine starts the
     drive at the head of the halte chain."""
@@ -1713,14 +1713,14 @@ def build_scene(env, zip_out, map_dir, opts, label=None) -> dict:
                 f"(cell {heightmap['cell']} m, y {heightmap['y_min']}.."
                 f"{round(heightmap['y_min'] + 65535 * heightmap['y_scale'], 1)})"
             )
-    n_route = len(ex.haltes)
-    ex.haltes = route_stops(ex.instances, ex.haltes)
-    if len(ex.haltes) > n_route:
+    n_route = len(ex.stops)
+    ex.stops = route_stops(ex.instances, ex.stops)
+    if len(ex.stops) > n_route:
         print(
-            f"  route: {len(ex.haltes) - n_route} roadside stops chained "
+            f"  route: {len(ex.stops) - n_route} roadside stops chained "
             f"from the map's own road markers"
         )
-    ex.spawn = spawn_from_haltes(ex.haltes)
+    ex.spawn = spawn_from_stops(ex.stops)
     n_traffic = 0
     if not getattr(opts, "no_traffic", False):
         n_traffic = ex.export_traffic(env)
@@ -1738,8 +1738,8 @@ def build_scene(env, zip_out, map_dir, opts, label=None) -> dict:
         "sky_color": sky,
         "ambient_color": ambient,
         "instances": ex.instances,
-        "haltes": ex.haltes,
-        "spbu": ex.spbu,
+        "stops": ex.stops,
+        "fuel_stations": ex.fuel_stations,
         "solids": ex.solids,
         "heightmap": heightmap,
         "terrain": ex.terrain,
@@ -1755,7 +1755,7 @@ def build_scene(env, zip_out, map_dir, opts, label=None) -> dict:
     print(
         f"  scene '{chosen}': {len(ex.instances)} instances "
         f"({ex.n_mesh} meshes, {ex.n_tex} textures), "
-        f"{len(ex.haltes)} haltes, {len(ex.spbu)} SPBU, {len(ex.solids)} solids, "
+        f"{len(ex.stops)} stops, {len(ex.fuel_stations)} fuel stations, {len(ex.solids)} solids, "
         f"terrain={'mesh' if ex.terrain and ex.terrain.get('mesh') else ('plane' if ex.terrain else 'none')}, "
         f"traffic={n_traffic}, spawn={'yes' if ex.spawn else 'no'}"
     )
@@ -1881,7 +1881,9 @@ def cmd_pack(args):
             "crash_cost": args.crash_cost,
             "start_money": args.start_money,
             "board_batch": args.board_batch,
-            "spbu_refill_cost": args.spbu_cost,
+            "fuel_refill_cost": args.fuel_cost,
+            # the map is Indonesian content - the pack carries its own symbol
+            "currency_symbol": "Rp",
         }
         z.writestr("gameplay.json", json.dumps(gameplay, indent=1))
 
@@ -1891,7 +1893,7 @@ def cmd_pack(args):
             + (f" @ {map_label}" if map_json else ""),
             "source": os.path.basename(args.input),
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "packer": "bussid_pack.py 0.5",
+            "packer": "bussid_pack.py 0.6",
             "unity_version": unity_ver,
             "buses": bus_ids,
             "map": map_json,
@@ -1970,7 +1972,7 @@ def main():
     p.add_argument("--crash-cost", type=int, default=10000)
     p.add_argument("--start-money", type=int, default=50000)
     p.add_argument("--board-batch", type=int, default=6)
-    p.add_argument("--spbu-cost", type=int, default=2000)
+    p.add_argument("--fuel-cost", "--spbu-cost", dest="fuel_cost", type=int, default=2000)
     p.set_defaults(fn=cmd_pack)
 
     p = sub.add_parser("inspect", help="list the contents of a .bspk")

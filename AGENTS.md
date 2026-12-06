@@ -52,10 +52,10 @@ pip install fonttools && python3 tools/font_build.py
 #    NOTHING that references a class_name can even parse)
 $GODOT --headless --path game --import
 
-# 2. full test suite (65 checks headless, 68 with a real --bspack: parse-every-script,
-#    BMSH/RoadNetwork
-#    units, synthetic-pack pipeline, app boot, drive smoke; exit code is
-#    meaningful — quit(1) on any failure)
+# 2. full test suite (95 checks headless, 77 with a real --bspack:
+#    parse-every-script, BMSH/RoadNetwork units, synthetic-pack pipeline,
+#    screen flow incl. the load-screen auto-close, app boot, drive smoke;
+#    exit code is meaningful — quit(1) on any failure)
 $GODOT --headless --path game res://tests/test_scene.tscn
 
 # 3. with a real pack (not committed — see zero content):
@@ -67,14 +67,21 @@ grep -rn '^[[:space:]]*def ' game/   # MUST be empty
 
 **Run the game:** `--bspack=` loads a pack; `--auto-start` enters DRIVE;
 `--demo` self-drives (trailers/screenshots); `--debug` verbose dlog.
+In-game: Esc pauses while driving, Esc backs out of every screen.
 
 **Visual check (CLI, no editor):** the game saves its own screenshots.
+`--ui=SCREEN` (title / load / settings / pause) brings a specific screen up
+before `--shot` captures it; a drive HUD shot is `--auto-start --demo` (+
+`--at=X,Z[,YAW]` for a road spot — the pack spawn is a depot parking bay).
 
 ```sh
 Xvfb :99 -screen 0 1280x720x24 &
 DISPLAY=:99 $GODOT --path game --rendering-method gl_compatibility \
     --rendering-driver opengl3 -- --bspack=pack.bspk --auto-start --demo \
     --at=160,-697,1.5708 --debug --shot=/tmp/shot.png
+DISPLAY=:99 $GODOT --path game --rendering-method gl_compatibility \
+    --rendering-driver opengl3 -- --bspack=pack.bspk --ui=load \
+    --shot=/tmp/load.png
 ```
 
 `--rendering-method gl_compatibility` is only for software GL (Xvfb/CI has
@@ -90,10 +97,12 @@ first (CI's setup-godot step does this for you), then
 
 The engine ships **no bus, no map, no sound, no gameplay numbers**.
 Everything comes from a `.bspk` pack the PLAYER builds from THEIR OWN
-XAPK: `tools/bussid_pack.py` (≥ 0.4, format 2). `*.bspk` is never
-committed; CI never needs one (the test scene writes a synthetic STORED
-zip itself and drives the whole pipeline with it). The hosted
-`sample.bspk` lives on gh-pages for `--url=` and manual testing.
+XAPK: `tools/bussid_pack.py` (≥ 0.6, format 2 — **docs/PACK_SPEC.md is the
+full, authoritative format specification**; canonical keys are English,
+`haltes`/`spbu` are accepted legacy aliases). `*.bspk` is never committed;
+CI never needs one (the test scene writes a synthetic STORED zip itself and
+drives the whole pipeline with it). The hosted `sample.bspk` lives on
+gh-pages for `--url=` and manual testing.
 
 ## 3. Architecture (invariants carried over from the old engine)
 
@@ -126,16 +135,27 @@ The bugs these rules fixed once already — they stay fixed:
 - **GDScript Dictionaries cannot be null.** `sample()/respawn()` return
   `{}`; callers test `is_empty()`.
 
-## 3b. UI ("papan tujuan" design system)
+## 3b. UI (the "destination board" design system, separated screens)
 
-The whole HUD is one design system, not per-screen styling. Everything in
-`game/scenes/hud/` — tokens and rules live in `ui_theme.gd`'s header comment.
+The UI is a screen flow, not one panel: `game/scenes/ui/ui.gd` is the
+coordinator (a CanvasLayer) and every screen is its own script under
+`game/scenes/ui/screens/` — title, load, settings, pause, drive HUD. One
+design system: tokens and rules live in `ui_theme.gd`'s header comment.
 
-- **One Theme, built in code** (`ui_theme.gd::get_theme()`), assigned to the
-  HUD root Control; children inherit. New look = a type variation in the
-  theme file (`set_type_variation` + per-variation items), NOT per-node
-  `add_theme_*_override` sprawl. hud.gd overrides layout only: anchors,
-  alignment, focus.
+- **The coordinator owns the flow.** `ui.gd` decides what is visible
+  (`_refresh_visibility` is the single source of truth), routes Esc
+  (settings → load → pause → open-pause), pauses the world
+  (`SceneTree.paused`) and runs ALWAYS; the drive HUD gates its own
+  updates on pause. Screens NEVER reach into each other — they emit
+  signals; only ui.gd connects them.
+- **The load screen auto-closes on success** (a `pack_changed` while it is
+  visible emits `closed`) and stays open with the error on failure
+  (`Game.pack_load_failed`). This behavior is test-verified — keep it.
+- **One Theme, built in code** (`ui_theme.gd::get_theme()`), assigned to
+  the UI root Control; children inherit. New look = a type variation in
+  the theme file (`set_type_variation` + per-variation items), NOT
+  per-node `add_theme_*_override` sprawl. Screens override layout only:
+  anchors, alignment, focus.
 - **Fonts are generated artifacts, not committed** (`tools/font_build.py`:
   pinned google/fonts sources + sha256 pins, fonttools instancing, and the
   bakes below; deterministic — head.modified is pinned because fontTools
@@ -147,8 +167,20 @@ The whole HUD is one design system, not per-screen styling. Everything in
   Godot 4.7 has NO letter-spacing property on FontFile/Label; do not go
   looking for one).
 - **Palette roles are semantic** (livery blue chrome, bus-body white,
-  sign amber = destination/live data ONLY, rubber-black sign beds, livery
-  red = edge stripe + warnings only). Do not use amber or red decoratively.
+  sign amber = destination signage/live data ONLY, rubber-black sign
+  beds, livery red = edge stripe + warnings only). Do not use amber or
+  red decoratively.
+- **Engine copy is ENGLISH, always.** The engine is content-agnostic;
+  pack content (stop names, map names, the `currency_symbol` in
+  gameplay.json) may carry its own language and is displayed verbatim.
+  Money goes through `Game.fmt_money` (English thousands separators +
+  the pack's optional symbol). Legacy Indonesian pack keys
+  (`haltes`/`spbu`/`spbu_refill_cost`) are read-only aliases in
+  `BspkPack.map_list` — never write them in new code.
+- **Keyboard-first focus rule:** `opened()` puts focus where the next
+  action is (Drive once a pack can drive, Load Content otherwise, the path
+  field on the load screen, Resume on pause). A hidden screen must never
+  keep focus — `_refresh_visibility` releases it.
 - **Layout traps found by probe** (`tests/ui_rect_probe.tscn` — run it to
   dump real rects):
   - a standalone (non-container) Control tracks its minimum size, but the
@@ -159,12 +191,10 @@ The whole HUD is one design system, not per-screen styling. Everything in
     character (a 1-px vertical text column). Give it `custom_minimum_size.x`
     or use `text_overrun_behavior` for single-line values.
   - `Control` parents do not propagate children's min sizes: size any clip
-    wrapper explicitly (see LedWrap).
-- **Copy is Indonesian-first with quiet English clarifiers** (street-sign
-  bilingual), `km/jam`, `Rp 50.000` dot separators (`Game.fmt_rp` — use it
-  for every rupiah string). Keyboard-first focus rule: while nothing can
-  drive, the path field holds focus; once a pack can drive, release it so
-  Enter starts the bus (see hud.gd `refresh_menu`).
+    wrapper explicitly (see the title screen's LedWrap).
+  - the tooltip property is `tooltip_text` (`hint_tooltip_text` is Godot 3
+    and aborts the calling function on 4.x — one such line once killed
+    half a screen build silently).
 
 ## 4. GDScript pitfalls found the hard way (4.7.2)
 
@@ -243,12 +273,16 @@ install` restores them on a fresh clone):
 - **`gh-cli`** — GitHub operations go through the `gh` CLI (auth, runs,
   releases, api), not unauthenticated curl; tokens are used via `gh`
   only, never embedded in remotes or URLs.
-- **`frontend-design`** — read before any UI work in `game/scenes/hud/`
+- **`frontend-design`** — read before any UI work in `game/scenes/ui/`
   (§3b is the distilled result of the first pass).
 
 ## 8. CI & releases (tag-based)
 
-Three workflows, one shared gate — do not duplicate steps between them:
+Three workflows, one shared gate — do not duplicate steps between them.
+Job naming is deliberate: gate.yml's job id is `test` and the callers'
+job ids are `gate`/`export`/`publish`, so the run page reads
+"gate / test", "export", "publish" — never "gate / gate" (a caller job
+and the called job must not share a name).
 
 - **gate.yml** — the reusable `workflow_call` test gate: font build →
   `--import` → `tests/test_scene.tscn` → def-grep. It exists exactly
@@ -259,7 +293,10 @@ Three workflows, one shared gate — do not duplicate steps between them:
   ("Windows Desktop" + "Linux" presets via chickensoft-games/setup-godot
   with `include-templates`) → publish via softprops/action-gh-release
   (`generate_release_notes`, `fail_on_unmatched_files`, SHA256SUMS.txt).
-  Hyphenated tags (`v0.7.0-beta.1`) publish as prereleases.
+  The export job first verifies the tag matches
+  `application/config/version` in game/project.godot — bump the version
+  when tagging, or the release fails on purpose. Hyphenated tags
+  (`v0.7.0-beta.1`) publish as prereleases.
 - **pages.yml** — regenerates the gh-pages landing page on tags
   (sample.bspk stays as-is; commits as github-actions[bot]).
 

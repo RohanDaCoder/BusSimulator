@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   gate:
-    name: gate
+    # calls gate.yml's "test" job — renders as "gate / test" on the run page
     uses: ./.github/workflows/gate.yml
     permissions:
       contents: read

@@ -77,14 +77,25 @@ func bus_name() -> String:
 	return "no bus"
 
 
-func halte_name(index: int) -> String:
-	var haltes: Array = map.get("haltes", [])
-	if index >= 0 and index < haltes.size():
-		return str(haltes[index].get("name", "Halte"))
+## A list value out of the map section, canonical English key first, legacy
+## key as the fallback: "stops"/"haltes", "fuel_stations"/"spbu". Packs
+## written by older packers keep loading; new packs use the English keys.
+static func map_list(map: Dictionary, canonical: String, legacy: String) -> Array:
+	var v = map.get(canonical, null)
+	if typeof(v) == TYPE_ARRAY:
+		return v
+	var lv = map.get(legacy, null)
+	return lv if typeof(lv) == TYPE_ARRAY else []
+
+
+func stop_name(index: int) -> String:
+	var stops: Array = map_list(map, "stops", "haltes")
+	if index >= 0 and index < stops.size():
+		return str(stops[index].get("name", "Stop"))
 	var pool: Array = map.get("stop_names", [])
 	if not pool.is_empty():
 		return str(pool[index % pool.size()])
-	return "Halte %d" % (index + 1)
+	return "Stop %d" % (index + 1)
 
 
 ## Ground height at an ENGINE position (X mirrored like all scene data),
@@ -187,9 +198,9 @@ func _open(path: String) -> bool:
 	_preload_map_files()
 	_load_gameplay()
 	_load_bus()
-	Debug.dlog("[pack] map '%s': %d instances, %d haltes, %d SPBU, %d solids, terrain %s, traffic %d, spawn %s, heightmap %s" % [
-			map_name(), map.get("instances", []).size(), map.get("haltes", []).size(),
-			map.get("spbu", []).size(), map.get("solids", []).size(),
+	Debug.dlog("[pack] map '%s': %d instances, %d stops, %d fuel stations, %d solids, terrain %s, traffic %d, spawn %s, heightmap %s" % [
+		map_name(), map.get("instances", []).size(), map_list(map, "stops", "haltes").size(),
+		map_list(map, "fuel_stations", "spbu").size(), map.get("solids", []).size(),
 			str(map.has("terrain")), map.get("traffic", []).size(),
 			str(map.has("spawn")), str(_height.is_empty() == false)])
 	Debug.dlog("[pack] parsed in %d ms" % (Time.get_ticks_msec() - t0))

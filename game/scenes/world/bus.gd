@@ -25,7 +25,7 @@ var yaw := PI                   # heading, radians
 var fuel := 100.0               # 0..100
 var money := 50000
 var passengers := 0
-var current_target := -1        # nearest unserved halte (-1 = none)
+var current_target := -1        # nearest unserved stop (-1 = none)
 var dwell := 0.0               # boarding countdown
 var crashes := 0
 var distance := 0.0
@@ -178,7 +178,7 @@ func update_bus(dt: float, pack) -> void:
 		if not dry_notified:
 			dry_notified = true
 			Debug.dlog("[sim] fuel empty — limp mode (20 km/h)")
-			Game.toast.emit("Bensin habis! Isi ulang di SPBU terdekat.")
+			Game.toast.emit("Out of fuel! Refuel at the nearest fuel station.")
 
 	# wheels: spin around the axle (local X), steered wheels turn
 	for w in _wheels:

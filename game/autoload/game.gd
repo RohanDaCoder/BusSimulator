@@ -1,14 +1,15 @@
 extends Node
 ## Game service (autoload): top-level state machine, gameplay config,
-## InputMap registration, .bspk pack loading (path + URL) and CLI args.
+## settings persistence, audio bus control, InputMap registration, .bspk
+## pack loading (path + URL) and CLI args.
 ##
 ## Ported from src/config.rs + src/state.rs + src/input.rs + src/flow.rs.
 ## The web shell's `?url=`/upload became CLI `--bspack=`/`--url=` and the
-## in-menu loader (no browser needed on desktop).
+## in-game loader (no browser needed on desktop).
 ##
 ## Multiplayer note (see Net autoload + AGENTS.md): this autoload holds
-## SERVICES only (config, state id, pack). Per-run gameplay state lives on
-## the World node, so a future host-authoritative session can own it.
+## SERVICES only (config, state id, pack, settings). Per-run gameplay state
+## lives on the World node, so a future host-authoritative session can own it.
 
 enum State { BOOT, MENU, DRIVE, RELOAD }
 
@@ -17,6 +18,7 @@ const STATE_NAMES: PackedStringArray = ["boot", "menu", "drive", "reload"]
 signal state_changed(from: int, to: int)
 signal toast(text: String)
 signal pack_changed()
+signal pack_load_failed(reason: String)
 
 var state: int = State.BOOT
 ## The loaded pack, or null (the engine ships no content - reVC model).
@@ -39,7 +41,9 @@ func _init() -> void:
                 "crash_cost": 10000,
                 "board_batch": 6,
                 "start_money": 50000,
-                "spbu_refill_cost": 2000,
+                "fuel_refill_cost": 2000,
+                "spbu_refill_cost": 2000,   # legacy alias, packs may still write it
+                "currency_symbol": "",
                 "traffic_count": 12,
                 "traffic_speed_kmh": 40.0,
                 "bus_start": Vector3(2.25, 0.0, 30.0),
@@ -55,15 +59,17 @@ func _ready() -> void:
         var bspack_arg := _arg_value("--bspack=")
         url_pending = _arg_value("--url=")
         if url_pending != "":
-                _download_pack(url_pending)
+                download_pack(url_pending)
         elif bspack_arg != "":
                 load_pack_path(bspack_arg)
         else:
                 # desktop replacement for the hosted auto-load sample: the last
                 # successfully loaded pack loads again by itself
-                var last := _settings_get("last_pack", "")
+                var last := str(settings_get("game", "last_pack", ""))
                 if last != "" and FileAccess.file_exists(last):
                         load_pack_path(last)
+        apply_audio_settings()
+        apply_display_settings()
         set_state(State.MENU)
 
 
@@ -80,8 +86,19 @@ func can_drive() -> bool:
         return pack != null and pack.can_drive()
 
 
-## 10000 -> "Rp 10.000" (Indonesian currency: dot thousands separator).
-func fmt_rp(v: int) -> String:
+## Engine version, from project.godot (application/config/version). Keep it
+## in sync with the release tag - release.yml verifies the match on every tag.
+func version() -> String:
+        return str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
+
+
+# ---------------------------------------------------------------------------
+# money - plain English formatting; the currency symbol is PACK content
+# (gameplay.json "currency_symbol", e.g. "Rp" for an Indonesian pack)
+# ---------------------------------------------------------------------------
+
+## 10000 -> "10,000"; with a symbol set, "Rp 10,000".
+func fmt_money(v: int) -> String:
         var s := str(v)
         var out := ""
         var count := 0
@@ -89,9 +106,14 @@ func fmt_rp(v: int) -> String:
                 out = s[i] + out
                 count += 1
                 if count % 3 == 0 and i > 0:
-                        out = "." + out
-        return "Rp " + out
+                        out = "," + out
+        var sym := str(cfg.get("currency_symbol", ""))
+        return "%s %s" % [sym, out] if sym != "" else out
 
+
+# ---------------------------------------------------------------------------
+# pack loading (local path + URL download)
+# ---------------------------------------------------------------------------
 
 ## Load a .bspk from a local path. Returns true on success.
 func load_pack_path(path: String) -> bool:
@@ -99,7 +121,9 @@ func load_pack_path(path: String) -> bool:
         var p := BspkPack.load_from_path(path)
         if p == null:
                 Debug.dlog("[pack] failed to load '%s'" % path)
-                toast.emit("Paket gagal dimuat — periksa lokasi file: %s" % path)
+                var reason := "Cannot open the file — check the path: %s" % path
+                pack_load_failed.emit(reason)
+                toast.emit("Failed to load pack: %s" % path.get_file())
                 return false
         _apply_pack(p)
         Debug.dlog("[pack] loaded '%s' (bus: %s)" % [p.manifest.get("name", "?"), p.bus_name()])
@@ -107,24 +131,30 @@ func load_pack_path(path: String) -> bool:
 
 
 ## Download a .bspk from a URL (desktop: no CORS restrictions).
-func _download_pack(url: String) -> void:
+func download_pack(url: String) -> void:
         Debug.dlog("[pack] downloading %s" % url)
         _http = HTTPRequest.new()
         add_child(_http)
         _http.request_completed.connect(_on_download_done)
         var err := _http.request(url)
         if err != OK:
-                toast.emit("Cannot start download: %s" % error_string(err))
+                var reason := "Cannot start the download: %s" % error_string(err)
+                pack_load_failed.emit(reason)
+                toast.emit(reason)
 
 
 func _on_download_done(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
         if result != HTTPRequest.RESULT_SUCCESS or code < 200 or code >= 300:
-                toast.emit("Download failed (result %d, code %d)" % [result, code])
+                var reason := "Download failed (result %d, code %d)" % [result, code]
+                pack_load_failed.emit(reason)
+                toast.emit(reason)
                 return
         var path := "user://downloaded_%d.bspk" % (Time.get_ticks_msec() % 1000000)
         var f := FileAccess.open(path, FileAccess.WRITE)
         if f == null:
-                toast.emit("Cannot write downloaded pack")
+                var reason := "Cannot save the downloaded pack"
+                pack_load_failed.emit(reason)
+                toast.emit(reason)
                 return
         f.store_buffer(body)
         f.close()
@@ -135,28 +165,127 @@ func _apply_pack(p) -> void:
         pack = p
         var g: Dictionary = p.gameplay
         if not g.is_empty():
-                for key: String in ["fare", "crash_cost", "start_money", "board_batch", "spbu_refill_cost"]:
+                for key: String in ["fare", "crash_cost", "start_money", "board_batch",
+                                "fuel_refill_cost", "spbu_refill_cost", "currency_symbol"]:
                         if g.has(key):
                                 cfg[key] = g[key]
-                Debug.dlog("[config] gameplay from pack: fare %d, crash %d, start %d, batch %d, spbu %d" % [
-                        cfg["fare"], cfg["crash_cost"], cfg["start_money"], cfg["board_batch"], cfg["spbu_refill_cost"]])
-        _settings_set("last_pack", p.source_path)
+                # legacy packs write only spbu_refill_cost - mirror it into the
+                # canonical key so every reader can use fuel_refill_cost
+                if g.has("spbu_refill_cost") and not g.has("fuel_refill_cost"):
+                        cfg["fuel_refill_cost"] = cfg["spbu_refill_cost"]
+                Debug.dlog("[config] gameplay from pack: fare %d, crash %d, start %d, batch %d, fuel %d" % [
+                                cfg["fare"], cfg["crash_cost"], cfg["start_money"],
+                                cfg["board_batch"], cfg["fuel_refill_cost"]])
+        _settings_set("game", "last_pack", p.source_path)
+        _remember_recent(p.source_path)
         pack_changed.emit()
 
 
-func _settings_get(key: String, fallback: String) -> String:
+# ---------------------------------------------------------------------------
+# recent packs (the Load Content screen lists them for one-click loading)
+# ---------------------------------------------------------------------------
+
+## The most recent successfully loaded pack paths, newest first, capped at 5.
+## Only files that still exist are listed.
+func recent_packs() -> Array:
+        var out: Array = []
+        for path in settings_get("game", "recent_packs", []):
+                if FileAccess.file_exists(str(path)):
+                        out.append(str(path))
+        return out
+
+
+func _remember_recent(path: String) -> void:
+        if path == "":
+                return
+        var recents: Array = []
+        for p in settings_get("game", "recent_packs", []):
+                if str(p) != path:
+                        recents.append(str(p))
+        recents.push_front(path)
+        _settings_set("game", "recent_packs", recents.slice(0, 5))
+
+
+# ---------------------------------------------------------------------------
+# settings (user://settings.cfg) + the audio/display services they drive
+# ---------------------------------------------------------------------------
+
+func settings_get(section: String, key: String, fallback):
         var cf := ConfigFile.new()
         if cf.load("user://settings.cfg") != OK:
                 return fallback
-        var v = cf.get_value("game", key, fallback)
-        return str(v)
+        return cf.get_value(section, key, fallback)
 
 
-func _settings_set(key: String, value: String) -> void:
+func settings_set(section: String, key: String, value) -> void:
+        _settings_set(section, key, value)
+
+
+func _settings_set(section: String, key: String, value) -> void:
         var cf := ConfigFile.new()
         cf.load("user://settings.cfg")
-        cf.set_value("game", key, value)
+        cf.set_value(section, key, value)
         cf.save("user://settings.cfg")
+
+
+# --- audio (master bus; the M key and the settings screen agree here) ------
+
+func volume() -> float:
+        return float(settings_get("audio", "volume", 0.8))
+
+
+func set_volume(v: float) -> void:
+        var linear := clampf(v, 0.0, 1.0)
+        _settings_set("audio", "volume", linear)
+        AudioServer.set_bus_volume_db(0, linear_to_db(linear))
+
+
+func is_muted() -> bool:
+        return bool(settings_get("audio", "muted", false))
+
+
+func set_muted(on: bool) -> void:
+        _settings_set("audio", "muted", on)
+        AudioServer.set_bus_mute(0, on)
+
+
+func toggle_mute() -> void:
+        set_muted(not is_muted())
+        Debug.dlog("[audio] mute %s" % ("ON" if is_muted() else "OFF"))
+
+
+func apply_audio_settings() -> void:
+        AudioServer.set_bus_volume_db(0, linear_to_db(volume()))
+        AudioServer.set_bus_mute(0, is_muted())
+
+
+# --- display (window mode; safe no-ops under the headless display server) ---
+
+func is_fullscreen() -> bool:
+        return bool(settings_get("display", "fullscreen", false))
+
+
+func set_fullscreen(on: bool) -> void:
+        _settings_set("display", "fullscreen", on)
+        DisplayServer.window_set_mode(
+                        DisplayServer.WINDOW_MODE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_WINDOWED)
+
+
+func vsync() -> bool:
+        return bool(settings_get("display", "vsync", true))
+
+
+func set_vsync(on: bool) -> void:
+        _settings_set("display", "vsync", on)
+        DisplayServer.window_set_vsync_mode(
+                        DisplayServer.VSYNC_ENABLED if on else DisplayServer.VSYNC_DISABLED)
+
+
+func apply_display_settings() -> void:
+        DisplayServer.window_set_mode(
+                        DisplayServer.WINDOW_MODE_FULLSCREEN if is_fullscreen() else DisplayServer.WINDOW_MODE_WINDOWED)
+        DisplayServer.window_set_vsync_mode(
+                        DisplayServer.VSYNC_ENABLED if vsync() else DisplayServer.VSYNC_DISABLED)
 
 
 func _arg_value(prefix: String) -> String:

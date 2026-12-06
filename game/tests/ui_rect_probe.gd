@@ -19,14 +19,14 @@ func _ready() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	await get_tree().process_frame
-	var hud: CanvasLayer = main.get_node_or_null("HUD")
-	if hud == null:
-		print("no HUD")
+	var ui: CanvasLayer = main.get_node_or_null("UI")
+	if ui == null:
+		print("no UI")
 		get_tree().quit(1)
 		return
 	var vp := get_viewport()
 	print("viewport size: ", vp.get_visible_rect().size)
-	_dump(hud.get_node("Root"), 0)
+	_dump(ui.get_node("Root"), 0)
 	get_tree().quit(0)
 
 

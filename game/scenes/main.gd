@@ -1,27 +1,26 @@
 extends Node
-## Root: owns the HUD overlay and the World node, routes global keys,
+## Root: owns the UI overlay and the World node, routes global keys,
 ## swaps the world when a pack is (re)loaded. Port of src/flow.rs +
-## src/input.rs.
+## src/input.rs. Menu/pause navigation lives in the UI (scenes/ui/),
+## driving keys are read inside the bus.
 
 const WorldScript := preload("res://scenes/world/world.gd")
-const HudScript := preload("res://scenes/hud/hud.gd")
+const UiScript := preload("res://scenes/ui/ui.gd")
 
-var hud: CanvasLayer
+var ui: CanvasLayer
 var world: Node3D
 
 
 func _ready() -> void:
-        hud = HudScript.new()
-        hud.name = "HUD"
-        add_child(hud)
-        Game.toast.connect(hud.show_toast)
+        ui = UiScript.new()
+        ui.name = "UI"
+        add_child(ui)
+        Game.toast.connect(ui.show_toast)
         Game.pack_changed.connect(_rebuild_world)
         Game.state_changed.connect(func(_from: int, to: int) -> void:
                 if to == Game.State.MENU and world != null:
-                        world.set_menu_camera()
-                hud.refresh_menu())
+                        world.set_menu_camera())
         _rebuild_world()
-        hud.refresh_menu()
         if Game.auto_start and Game.can_drive():
                 Game.set_state(Game.State.DRIVE)
         if "--demo" in Game.args and Game.state == Game.State.DRIVE and world != null and world.bus != null:
@@ -37,6 +36,20 @@ func _ready() -> void:
                         if parts.size() >= 3:
                                 world.bus.yaw = float(parts[2])
                         Debug.dlog("[demo] bus placed at %s" % at)
+        # --ui=SCREEN: bring a specific screen up before --shot captures it
+        # (visual checks / trailers: title | load | settings | pause | drive;
+        # "drive" itself is just --auto-start)
+        var ui_state := _arg_value("--ui=")
+        if ui_state != "":
+                match ui_state:
+                        "load":
+                                ui.open_load()
+                        "settings":
+                                ui.open_settings("title")
+                        "pause":
+                                if Game.can_drive():
+                                        Game.set_state(Game.State.DRIVE)
+                                        ui.open_pause()
         # --shot=PATH: render a moment, save the viewport, quit (visual checks /
         # trailers — see AGENTS.md; needs a rendering window, not --headless)
         var shot_path := _arg_value("--shot=")
@@ -52,18 +65,18 @@ func _rebuild_world() -> void:
                 world = null
         if Game.pack == null or not Game.pack.has_scene():
                 Debug.dlog("[flow] no pack scene - no world built (engine ships no content)")
-                hud.world = null
+                ui.set_world(null)
                 return
         world = WorldScript.new()
         world.name = "World"
         add_child(world)
         world.build()
-        hud.world = world
+        ui.set_world(world)
 
 
 # ---------------------------------------------------------------------------
-# global keys (port of input.rs: state transitions + one-shot actions;
-# driving input is read inside the bus)
+# global keys (port of input.rs: one-shot actions; driving input is read
+# inside the bus; Esc/menus belong to the UI layer)
 # ---------------------------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -77,33 +90,20 @@ func _unhandled_input(event: InputEvent) -> void:
                 Debug.enabled = not Debug.enabled
                 Debug.dlog("[debug] verbose logging %s" % ("ON" if Debug.enabled else "OFF"))
                 return
-        match Game.state:
-                Game.State.MENU:
-                        if event.is_action_pressed("start_drive"):
-                                if Game.can_drive():
-                                        Debug.dlog("[input] Enter - entering drive")
-                                        Game.set_state(Game.State.DRIVE)
-                                else:
-                                        # visible feedback, not a dead key (the menu board explains the fix)
-                                        if Game.pack == null:
-                                                Game.toast.emit("Belum ada paket — bangun .bspk dari XAPK milikmu dengan tools/bussid_pack.py, lalu muat di menu.")
-                                        elif not Game.pack.has_bus:
-                                                Game.toast.emit("Paket tanpa bus — bangun ulang dengan tools/bussid_pack.py.")
-                                        else:
-                                                Game.toast.emit("Paket tanpa peta — bangun ulang dengan bussid_pack.py 0.5 ke atas.")
-                Game.State.DRIVE:
-                        if event.is_action_pressed("back_menu"):
-                                Debug.dlog("[input] Escape - back to menu")
-                                Game.set_state(Game.State.MENU)
-                        elif event.is_action_pressed("camera_cycle") and world != null:
-                                world.cycle_camera()
-                        elif event.is_action_pressed("reset_bus") and world != null:
-                                Debug.dlog("[input] R - resetting bus to its spawn point")
-                                world.reset_bus()
-                        elif event.is_action_pressed("horn") and world != null:
-                                world.play_horn()
-                        elif event.is_action_pressed("mute") and world != null:
-                                world.toggle_mute()
+        # the world is frozen behind the pause board - no gameplay keys
+        if get_tree().paused:
+                return
+        if Game.state != Game.State.DRIVE or world == null:
+                return
+        if event.is_action_pressed("camera_cycle"):
+                world.cycle_camera()
+        elif event.is_action_pressed("reset_bus"):
+                Debug.dlog("[input] R - resetting bus to its spawn point")
+                world.reset_bus()
+        elif event.is_action_pressed("horn"):
+                world.play_horn()
+        elif event.is_action_pressed("mute"):
+                Game.toggle_mute()
 
 
 # ---------------------------------------------------------------------------

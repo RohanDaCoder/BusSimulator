@@ -28,8 +28,9 @@ func _ready() -> void:
         if _arg_value("--bspack=") != "":
                 _run_real_pack_integration()
         else:
-                # fixture boot also covers the full app pipeline for CI (no pack
-                # needed): world + bus + drive smoke on the synthetic pack
+                # UI flow first (screens, focus, auto-close of the load screen),
+                # then the fixture app boot for the drive pipeline
+                await _run_ui_flow()
                 _run_fixture_app_boot()
 
 
@@ -61,7 +62,7 @@ func _arg_value(prefix: String) -> String:
 
 func _parse_all_scripts() -> void:
         var scripts := _all_scripts()
-        _check("found project scripts (%d)" % scripts.size(), scripts.size() >= 12)
+        _check("found project scripts (%d)" % scripts.size(), scripts.size() >= 16)
         for path in scripts:
                 var s: Script = load(path)
                 var ok := s != null and s.can_instantiate()
@@ -241,8 +242,8 @@ func _fixture_pack() -> void:
                                                 "transform": {"pos": [10.0, 0.0, 10.0], "rot": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]},
                                                 "solid": false, "radius": 0.0},
                         ],
-                        "haltes": [{"name": "Halte Satu", "pos": [5.0, 0.0, 5.0]}],
-                        "spbu": [{"name": "SPBU Test", "pos": [-5.0, 0.0, -5.0]}],
+                        "stops": [{"name": "Depot Stop", "pos": [5.0, 0.0, 5.0]}],
+                        "fuel_stations": [{"name": "Depot Fuel", "pos": [-5.0, 0.0, -5.0]}],
                         "solids": [{"pos": [5.0, 0.0, 5.0], "radius": 3.0}],
                         "traffic": [{"mesh": "map/car.bmsh", "color": [1.0, 0.0, 0.0, 1.0]}],
                         "grass_texture": "map/grass.png",
@@ -255,7 +256,7 @@ func _fixture_pack() -> void:
         var path := ProjectSettings.globalize_path("user://test_fixture.bspk")
         var ok := _write_stored_zip(path, {
                 "manifest.json": JSON.stringify(manifest).to_utf8_buffer(),
-                "gameplay.json": JSON.stringify({"fare": 4200, "crash_cost": 9000, "start_money": 60000, "board_batch": 5, "spbu_refill_cost": 2500}).to_utf8_buffer(),
+                "gameplay.json": JSON.stringify({"fare": 4200, "crash_cost": 9000, "start_money": 60000, "board_batch": 5, "fuel_refill_cost": 2500, "currency_symbol": "$"}).to_utf8_buffer(),
                 "buses/bus0/bus.json": JSON.stringify({"name": "Test Bus",
                                 "dims": {"length": 10.0, "width": 2.5, "height": 3.0, "center": [0.0, 1.5, 0.0]},
                                 "max_speed_kmh": 80.0,
@@ -291,8 +292,16 @@ func _fixture_pack() -> void:
         _check("fixture: can_drive", p.can_drive())
         _check("fixture: bus name", p.bus_name() == "Test Bus")
         _check("fixture: map name", p.map_name() == "testmap")
-        _check("fixture: halte name", p.halte_name(0) == "Halte Satu")
-        _check("fixture: halte fallback name", p.halte_name(5) == "Halte 6")
+        _check("fixture: stop name", p.stop_name(0) == "Depot Stop")
+        _check("fixture: stop fallback name", p.stop_name(5) == "Stop 6")
+        _check("fixture: legacy 'haltes' key aliases to stops",
+                        BspkPack.map_list({"haltes": [{"name": "Old Pack Stop"}]}, "stops", "haltes").size() == 1)
+        _check("fixture: legacy 'spbu' key aliases to fuel stations",
+                        BspkPack.map_list({"spbu": [{"name": "Old Fuel"}]}, "fuel_stations", "spbu").size() == 1)
+        _check("fixture: canonical keys win over legacy",
+                        BspkPack.map_list({"stops": [{"name": "New"}], "haltes": [{"name": "Old"}]}, "stops", "haltes").size() == 1
+                        and BspkPack.map_list({"stops": [{"name": "New"}], "haltes": [{"name": "Old"}]}, "stops", "haltes")[0]["name"] == "New")
+        _check("fixture: gameplay fuel cost", int(p.gameplay.get("fuel_refill_cost", 0)) == 2500)
         _check("fixture: gameplay fare", int(p.gameplay.get("fare", 0)) == 4200)
         _check("fixture: mesh cached + valid", p.get_mesh("map/m1.bmsh") != null)
         _check("fixture: missing mesh caches null", p.get_mesh("map/nope.bmsh") == null)
@@ -396,6 +405,79 @@ func _u32(v: int) -> PackedByteArray:
 
 
 # ---------------------------------------------------------------------------
+# UI flow: separated screens, focus, and the load screen's auto-close
+# ---------------------------------------------------------------------------
+
+func _run_ui_flow() -> void:
+        print("=== ui flow (screens + auto-close) ===")
+        # fresh-boot equivalent for the no-content title checks (a local
+        # user:// may remember the last pack and autoload it at boot)
+        Game.pack = null
+        Game.auto_start = false
+        var main: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+        await get_tree().process_frame
+        get_tree().root.add_child(main)
+        await get_tree().process_frame
+        await get_tree().process_frame
+        var ui: CanvasLayer = main.get_node_or_null("UI")
+        _check("ui: coordinator exists", ui != null)
+        if ui == null:
+                _finish()
+                return
+        _check("ui: fonts loaded", ui.fonts_loaded())
+        _check("ui: title visible in MENU", ui.title_screen.visible)
+        _check("ui: drive hud hidden in MENU", not ui.drive_hud.visible)
+        _check("ui: title explains the no-content state", ui.title_screen.explainer_label.visible)
+        _check("ui: drive disabled without a pack", ui.title_screen.drive_button.disabled)
+
+        # the load screen opens on top of the title and keeps focus on the path
+        ui.open_load()
+        await get_tree().process_frame
+        _check("ui: load screen opens", ui.load_screen.visible)
+        _check("ui: title hidden behind the load screen", not ui.title_screen.visible)
+
+        # a successful load closes the load screen AUTOMATICALLY and unlocks
+        # Drive on the title screen
+        var fixture := ProjectSettings.globalize_path("user://test_fixture.bspk")
+        _check("ui: fixture pack loads from the loader", Game.load_pack_path(fixture))
+        await get_tree().process_frame
+        _check("ui: load screen auto-closed after a load", not ui.load_screen.visible)
+        _check("ui: title back after the load", ui.title_screen.visible)
+        _check("ui: drive unlocked after a load", not ui.title_screen.drive_button.disabled)
+        _check("ui: title manifest shows the pack", ui.title_screen.manifest_rows[0].value.text == "Synthetic Test Pack")
+        _check("ui: money formatted with the pack currency", Game.fmt_money(60000) == "$ 60,000")
+
+        # pause: Esc freezes the world, the pause board comes up, Esc resumes
+        Game.set_state(Game.State.DRIVE)
+        await get_tree().process_frame
+        _check("ui: drive hud visible in DRIVE", ui.drive_hud.visible)
+        ui.open_pause()
+        await get_tree().process_frame
+        _check("ui: pause freezes the tree", get_tree().paused and ui.pause_menu.visible)
+        ui.open_settings("pause")
+        await get_tree().process_frame
+        _check("ui: settings stacks over pause", ui.settings_screen.visible and ui.pause_menu.visible == false)
+        ui.close_settings()
+        await get_tree().process_frame
+        _check("ui: closing settings returns to pause", ui.pause_menu.visible)
+        ui.close_pause()
+        await get_tree().process_frame
+        _check("ui: resume unfreezes the tree", not get_tree().paused and not ui.pause_menu.visible)
+
+        # settings persist through the Game service
+        Game.set_volume(0.5)
+        Game.set_muted(true)
+        _check("ui: settings persist", absf(Game.volume() - 0.5) < 0.001 and Game.is_muted())
+        Game.set_muted(false)
+
+        Game.set_state(Game.State.MENU)
+        await get_tree().process_frame
+        _check("ui: back to the title screen", ui.title_screen.visible and not ui.drive_hud.visible)
+        main.queue_free()
+        await get_tree().process_frame
+
+
+# ---------------------------------------------------------------------------
 # full app boot on the fixture (CI needs no real pack for this)
 # ---------------------------------------------------------------------------
 
@@ -417,22 +499,22 @@ func _run_fixture_app_boot() -> void:
         _check("app: bus built", world.bus != null)
         _check("app: camera rig exists", world.camera != null)
         _check("app: DRIVE state (--auto-start)", Game.state == Game.State.DRIVE)
-        _check("app: halte zone present", world.haltes.size() == 1)
-        # UI (the HUD is part of the boot - fonts must load, the drive HUD
+        _check("app: stop zone present", world.stops.size() == 1)
+        # UI (the drive HUD is part of the boot - fonts must load, the HUD
         # must be up, and the readouts must tick)
-        var hud: CanvasLayer = main.get_node_or_null("HUD")
-        _check("app: hud exists", hud != null)
-        if hud != null:
-                _check("app: hud fonts loaded", hud.fonts_loaded())
-                _check("app: hud drive hud visible", hud.drive_root.visible)
-                _check("app: hud speed readout live", hud.speed_label.text != "")
+        var ui: CanvasLayer = main.get_node_or_null("UI")
+        _check("app: ui exists", ui != null)
+        if ui != null:
+                _check("app: ui fonts loaded", ui.fonts_loaded())
+                _check("app: drive hud visible", ui.drive_hud.visible)
+                _check("app: speed readout live", ui.drive_hud.speed_label.text != "")
         world.bus.test_input = {"fwd": true}
         for i in 180:
                 await get_tree().physics_frame
         _check("app: bus drove (distance)", world.bus.distance > 10.0)
         _check("app: bus speed sane", world.bus.speed > 0.5 and world.bus.speed < world.bus.max_speed + 1.0)
-        if hud != null:
-                _check("app: hud readout followed the bus", hud.speed_label.text != "0" and int(hud.speed_label.text) > 0)
+        if ui != null:
+                _check("app: readout followed the bus", ui.drive_hud.speed_label.text != "0" and int(ui.drive_hud.speed_label.text) > 0)
         main.queue_free()
         await get_tree().process_frame
         _finish()
@@ -454,7 +536,7 @@ func _run_real_pack_integration() -> void:
         _check("real: has scene", p.has_scene())
         _check("real: bus parts > 0", p.bus_parts.size() > 0)
         _check("real: instances > 0", p.map.get("instances", []).size() > 0)
-        _check("real: haltes > 0", p.map.get("haltes", []).size() > 0)
+        _check("real: stops > 0", BspkPack.map_list(p.map, "stops", "haltes").size() > 0)
         var n_road := 0
         for inst in p.map.get("instances", []):
                 if RoadNetwork.is_road_marker(str(inst.get("name", ""))):
@@ -476,7 +558,7 @@ func _run_real_pack_integration() -> void:
         _check("real: bus built", world.bus != null)
         _check("real: bus has pack wheels", world.bus._wheels.size() >= 4)
         _check("real: traffic cars placed", world.traffic.cars.size() >= 1)
-        _check("real: haltes built", world.haltes.size() > 0)
+        _check("real: stops built", world.stops.size() > 0)
         _check("real: DRIVE state (--auto-start)", Game.state == Game.State.DRIVE)
         world.bus.test_input = {"fwd": true}
         for i in 240:

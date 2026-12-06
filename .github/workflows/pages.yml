@@ -32,7 +32,7 @@ jobs:
           <head>
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1">
-          <title>Bus Simulator Indonesia — Engine (Godot)</title>
+          <title>Bus Simulator — Engine (Godot)</title>
           <style>
             body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.55; }
             code { background: #eee; padding: .1rem .35rem; border-radius: 4px; }
@@ -40,11 +40,13 @@ jobs:
           </style>
           </head>
           <body>
-          <h1>Bus Simulator Indonesia — Engine</h1>
-          <p>A clean-room, reimplementation-style engine for Bus Simulator
-          Indonesia 4.7.1, now on <strong>Godot 4.7.2, desktop-first</strong>
-          (the web player is retired — threaded wasm needs COOP/COEP headers
-          a static host does not give).</p>
+          <h1>Bus Simulator — Engine</h1>
+          <p>A clean-room bus-simulator engine on
+          <strong>Godot 4.7.2, desktop-first</strong>: the engine ships no
+          content — every map, bus and sound comes from a
+          <code>.bspk</code> resource pack each player builds from their own
+          copy of the game (the web player was retired with the engine
+          rewrite; see the repo's README).</p>
           <ul>
             <li><a href="sample.bspk">sample.bspk</a> — the maintainer's
             converted Jakarta pack, loadable in-game via
@@ -52,8 +54,9 @@ jobs:
             <li><a href="https://github.com/RohanDaCoder/BusSimulator/releases">Releases</a> —
             Linux + Windows builds (tags publish them automatically)</li>
             <li><a href="https://github.com/RohanDaCoder/BusSimulator">Source &amp; docs</a> —
-            build your own pack from your own XAPK with
-            <code>tools/bussid_pack.py</code> (the engine ships no content)</li>
+            the <a href="https://github.com/RohanDaCoder/BusSimulator/blob/main/docs/PACK_SPEC.md">pack
+            specification</a> and <code>tools/bussid_pack.py</code> for
+            building your own pack (the engine ships no content)</li>
           </ul>
           </body>
           </html>

@@ -28,13 +28,12 @@ env:
 
 jobs:
   gate:
-    name: gate
+    # renders as "gate / test" (gate.yml's job), then "export", "publish"
     uses: ./.github/workflows/gate.yml
     permissions:
       contents: read
 
   export:
-    name: export (Windows Desktop + Linux)
     needs: gate
     runs-on: ubuntu-latest
     permissions:
@@ -43,6 +42,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: The tag must match the project version
+        run: |
+          v="$(grep -oP 'config/version="\K[^"]+' game/project.godot)"
+          if [ "v$v" != "${GITHUB_REF_NAME}" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match the project version v$v" \
+              "(game/project.godot, application/config/version)" >&2
+            exit 1
+          fi
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -81,7 +89,6 @@ jobs:
           retention-days: 7
 
   publish:
-    name: publish (GitHub Release)
     needs: export
     runs-on: ubuntu-latest
     permissions:

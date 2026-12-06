@@ -21,14 +21,13 @@ var camera: Camera3D
 
 ## stop/fuel zones + colliders (data, not nodes: the gameplay only needs
 ## positions and radii - see check_collisions/serve_stops)
-var haltes: Array = []   # {index, pos, radius, name, passengers}
-var spbu: Array = []     # Vector3
-var solids: Array = []   # {pos: Vector3, radius: float}
+var stops: Array = []          # {index, pos, radius, name, passengers}
+var fuel_stations: Array = []  # Vector3
+var solids: Array = []        # {pos: Vector3, radius: float}
 var served: Dictionary = {}
 
 var horn_player: AudioStreamPlayer
 var engine_player: AudioStreamPlayer
-var muted := false
 
 
 ## Build everything from the pack. Call once after instancing.
@@ -42,8 +41,8 @@ func build() -> void:
         var n_spawned := _build_terrain(map)
         n_spawned += _build_instances(map)
         net = _build_road_network(map)
-        _build_haltes(map)
-        _build_spbu(map)
+        _build_stops(map)
+        _build_fuel_stations(map)
         _build_solids(map, net)
         traffic = TrafficManagerScript.new()
         traffic.name = "Traffic"
@@ -78,7 +77,7 @@ func _physics_process(dt: float) -> void:
 
 
 func _check_collisions() -> void:
-        # port of check_collisions: the bus nose against static Solid circles
+        # port of check_collisions: the bus nose against static solid circles
         if absf(bus.speed) < 0.5:
                 return
         var basis := bus.global_transform.basis
@@ -100,72 +99,74 @@ func _check_collisions() -> void:
                                 continue
                         bus.crashes += 1
                         bus.speed = -(minf(absf(bus.speed), 2.0) + 1.0)
-                        bus.money = maxi(bus.money - int(Game.cfg["crash_cost"]), 0)
-                        Debug.dlog("[sim] crash #%d at (%.1f, %.1f) - %d Rp" % [bus.crashes, nose.x, nose.z, int(Game.cfg["crash_cost"])])
-                        Game.toast.emit("CRASH! Biaya perbaikan %s" % Game.fmt_rp(int(Game.cfg["crash_cost"])))
+                        var cost := int(Game.cfg["crash_cost"])
+                        bus.money = maxi(bus.money - cost, 0)
+                        Debug.dlog("[sim] crash #%d at (%.1f, %.1f) - %s" % [
+                                        bus.crashes, nose.x, nose.z, Game.fmt_money(cost)])
+                        Game.toast.emit("CRASH! Repair cost %s" % Game.fmt_money(cost))
                         return
 
 
 func _serve_stops(dt: float) -> void:
-        # port of serve_stops: board at real haltes, refuel at real SPBU positions
-        if haltes.is_empty():
+        # port of serve_stops: board at real stops, refuel at real fuel stations
+        if stops.is_empty():
                 return
         if bus.dwell <= 0.0:
-                bus.current_target = _nearest_unserved_halte()
+                bus.current_target = _nearest_unserved_stop()
         var target: int = bus.current_target
         if target < 0:
                 bus.dwell = 0.0
                 return
 
         if bus.dwell <= 0.0:
-                var zone: Dictionary = haltes[target]
-                var hpos: Vector3 = zone["pos"]
-                var dx := hpos.x - bus.global_position.x
-                var dz := hpos.z - bus.global_position.z
+                var zone: Dictionary = stops[target]
+                var spos: Vector3 = zone["pos"]
+                var dx := spos.x - bus.global_position.x
+                var dz := spos.z - bus.global_position.z
                 var d := sqrt(dx * dx + dz * dz)
                 if d < float(zone["radius"]) and absf(bus.speed) < 0.6:
                         bus.dwell = 1.1
                         var waiting: int = maxi((zone["passengers"] as Array).filter(func(p: MeshInstance3D) -> bool: return p.visible).size(), 1)
                         bus.pending_board = waiting
-                        Debug.dlog("[sim] stopping at halte #%d '%s' - %d waiting" % [target, str(zone["name"]), waiting])
+                        Debug.dlog("[sim] stopping at stop #%d '%s' - %d waiting" % [target, str(zone["name"]), waiting])
 
         if bus.dwell > 0.0:
                 bus.dwell -= dt
                 if bus.dwell <= 0.0:
                         var n: int = mini(bus.pending_board, int(Game.cfg["board_batch"]))
                         bus.passengers += n
-                        bus.money += int(Game.cfg["fare"]) * n
-                        var halt_name: String = pack.halte_name(target)
-                        Debug.dlog("[sim] halte #%d served: +%d pax, +%d Rp" % [target, n, int(Game.cfg["fare"]) * n])
-                        Game.toast.emit("+%s (%d penumpang) - %s" % [Game.fmt_rp(int(Game.cfg["fare"]) * n), n, halt_name])
-                        for p in haltes[target]["passengers"]:
+                        var fare := int(Game.cfg["fare"]) * n
+                        bus.money += fare
+                        Debug.dlog("[sim] stop #%d served: +%d pax, +%s" % [target, n, Game.fmt_money(fare)])
+                        Game.toast.emit("+%s (%d passengers) - %s" % [Game.fmt_money(fare), n, pack.stop_name(target)])
+                        for p in stops[target]["passengers"]:
                                 (p as MeshInstance3D).visible = false
                         served[target] = true
-                        if served.size() >= maxi(haltes.size(), 1):
-                                Game.toast.emit("Semua halte terlayani! Rute dimulai ulang.")
-                                Debug.dlog("[sim] all haltes served - route restarted")
+                        if served.size() >= maxi(stops.size(), 1):
+                                Game.toast.emit("All stops served - the route restarts.")
+                                Debug.dlog("[sim] all stops served - route restarted")
                                 served.clear()
                         bus.current_target = -1
 
-        # refuel at a real SPBU when stopped on one (XZ distance - halte props
-        # sit on platforms at their own elevation)
-        for p in spbu:
+        # refuel at a real fuel station when stopped on one (XZ distance - stop
+        # props sit on platforms at their own elevation)
+        for p in fuel_stations:
                 var dx: float = p.x - bus.global_position.x
                 var dz: float = p.z - bus.global_position.z
                 if dx * dx + dz * dz < 8.0 * 8.0 and absf(bus.speed) < 0.6 and bus.fuel < 99.0:
-                        var cost := int(Game.cfg["spbu_refill_cost"])
+                        var cost := int(Game.cfg["fuel_refill_cost"])
                         if bus.money >= cost:
                                 bus.money -= cost
                                 bus.fuel = 100.0
                                 bus.dry_notified = false
-                                Debug.dlog("[sim] refuelled at SPBU for %d Rp" % cost)
-                                Game.toast.emit("Isi bensin penuh - %s" % Game.fmt_rp(cost))
+                                Debug.dlog("[sim] refuelled for %s" % Game.fmt_money(cost))
+                                Game.toast.emit("Refuelled to full - %s" % Game.fmt_money(cost))
 
 
-func _nearest_unserved_halte() -> int:
+func _nearest_unserved_stop() -> int:
         var best_d := INF
         var best_i := -1
-        for zone in haltes:
+        for zone in stops:
                 if served.has(zone["index"]):
                         continue
                 var pos: Vector3 = zone["pos"]
@@ -307,17 +308,17 @@ func _build_road_network(map: Dictionary) -> RoadNetwork:
         return road_net
 
 
-func _build_haltes(map: Dictionary) -> void:
-        var haltes_defs: Array = map.get("haltes", [])
+func _build_stops(map: Dictionary) -> void:
+        var stop_defs: Array = BspkPack.map_list(map, "stops", "haltes")
         var solids_defs: Array = map.get("solids", [])
         var person_mat := StandardMaterial3D.new()
         person_mat.albedo_color = Color(0.75, 0.2, 0.2)
         person_mat.roughness = 0.8
-        for i in haltes_defs.size():
-                var h: Dictionary = haltes_defs[i]
+        for i in stop_defs.size():
+                var h: Dictionary = stop_defs[i]
                 var pos_arr: Array = h.get("pos", [0.0, 0.0, 0.0])
                 var pos := Vector3(-float(pos_arr[0]), float(pos_arr[1]), float(pos_arr[2]))
-                # the game places a trigger collider (up to ~15 m) on every halte:
+                # the game places a trigger collider (up to ~15 m) on every stop:
                 # the zone the bus may board from. The coinciding entry in solids IS
                 # that zone - its radius becomes the boarding radius.
                 var radius := 9.5
@@ -345,25 +346,25 @@ func _build_haltes(map: Dictionary) -> void:
                         p.position = Vector3(-0.8 + k * 0.8, 0.75, 0.25)
                         zone.add_child(p)
                         passengers.append(p)
-                haltes.append({"index": i, "pos": pos, "radius": radius,
+                stops.append({"index": i, "pos": pos, "radius": radius,
                                 "name": str(h.get("name", "")), "passengers": passengers})
 
 
-func _build_spbu(map: Dictionary) -> void:
-        for s in map.get("spbu", []):
+func _build_fuel_stations(map: Dictionary) -> void:
+        for s in BspkPack.map_list(map, "fuel_stations", "spbu"):
                 var sd: Dictionary = s
                 var pos: Array = sd.get("pos", [0.0, 0.0, 0.0])
-                spbu.append(Vector3(-float(pos[0]), float(pos[1]), float(pos[2])))
+                fuel_stations.append(Vector3(-float(pos[0]), float(pos[1]), float(pos[2])))
 
 
 ## The game's own collider solids (invisible blocking circles). Two
 ## exceptions keep the player's road drivable (port comments preserved):
-## 1. a collider on a halte/SPBU is that stop's interaction zone;
+## 1. a collider on a stop/fuel station is that stop's interaction zone;
 ## 2. big colliders (r >= 9) are building footprints whose circles overshoot
 ##    their real footprint - one that reaches the road corridor never blocks.
 func _build_solids(map: Dictionary, road_net: RoadNetwork) -> void:
-        var haltes_defs: Array = map.get("haltes", [])
-        var spbu_defs: Array = map.get("spbu", [])
+        var stop_defs: Array = BspkPack.map_list(map, "stops", "haltes")
+        var fuel_defs: Array = BspkPack.map_list(map, "fuel_stations", "spbu")
         var n_zone := 0
         var n_road := 0
         for s in map.get("solids", []):
@@ -372,23 +373,23 @@ func _build_solids(map: Dictionary, road_net: RoadNetwork) -> void:
                 if pos.size() < 3:
                         continue
                 var on_stop := false
-                for h in haltes_defs:
+                for h in stop_defs:
                         var hp: Array = h.get("pos", [])
                         if hp.size() >= 3:
                                 var dx := float(hp[0]) - float(pos[0])
                                 var dz := float(hp[2]) - float(pos[2])
                                 if dx * dx + dz * dz < 2.5 * 2.5:
-                                                        on_stop = true
-                                                        break
+                                        on_stop = true
+                                        break
                 if not on_stop:
-                        for b in spbu_defs:
+                        for b in fuel_defs:
                                 var bp: Array = b.get("pos", [])
                                 if bp.size() >= 3:
-                                                var dx := float(bp[0]) - float(pos[0])
-                                                var dz := float(bp[2]) - float(pos[2])
-                                                if dx * dx + dz * dz < 2.5 * 2.5:
-                                                                on_stop = true
-                                                                break
+                                        var dx := float(bp[0]) - float(pos[0])
+                                        var dz := float(bp[2]) - float(pos[2])
+                                        if dx * dx + dz * dz < 2.5 * 2.5:
+                                                on_stop = true
+                                                break
                 var radius := float(sd.get("radius", 0.0))
                 if on_stop:
                         n_zone += 1
@@ -428,7 +429,6 @@ func _update_engine_audio() -> void:
                 return
         var target_pitch := 0.85 + clampf(bus.kmh() / 90.0, 0.0, 1.2) * 0.5
         engine_player.pitch_scale = lerpf(engine_player.pitch_scale, target_pitch, 0.1)
-        engine_player.volume_db = -80.0 if muted else -14.0
 
 
 # ---------------------------------------------------------------------------
@@ -455,21 +455,16 @@ func play_horn() -> void:
                 horn_player.play()
 
 
-func toggle_mute() -> void:
-        muted = not muted
-        Debug.dlog("[audio] mute %s" % ("ON" if muted else "OFF"))
-
-
 func _push_stats() -> void:
         Debug.set_stat("fps", Engine.get_frames_per_second())
         Debug.set_stat("state", Game.STATE_NAMES[Game.state])
         Debug.set_stat("bus.kmh", int(bus.kmh()))
         Debug.set_stat("bus.pos", "(%.1f, %.1f, %.1f)" % [bus.global_position.x, bus.global_position.y, bus.global_position.z])
         Debug.set_stat("bus.fuel", "%.1f%%" % bus.fuel)
-        Debug.set_stat("bus.money", Game.fmt_rp(bus.money))
+        Debug.set_stat("bus.money", Game.fmt_money(bus.money))
         Debug.set_stat("bus.passengers", bus.passengers)
         Debug.set_stat("bus.crashes", bus.crashes)
         Debug.set_stat("traffic.count", traffic.cars.size())
         Debug.set_stat("camera", camera.mode_name())
-        Debug.set_stat("served_haltes", "%d/%d" % [served.size(), haltes.size()])
+        Debug.set_stat("stops.served", "%d/%d" % [served.size(), stops.size()])
         Debug.set_stat("map", pack.map_name())

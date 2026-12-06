@@ -1,7 +1,7 @@
 class_name RoadNetwork
 extends RefCounted
 ## The map's road network, traced from the pack's own roadside markers
-## (fences, cracks, route signs — the same anchors the game's halte route
+## (fences, cracks, route signs — the same anchors the game's stop route
 ## uses). Port of the RoadNetwork in src/world/mod.rs.
 ##
 ## Traffic cars sample it to steer along real roads. A marker's yaw is the

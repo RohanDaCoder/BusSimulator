@@ -1,14 +1,15 @@
-# Bus Simulator Indonesia — Engine (Godot 4.7.2, desktop)
+# Bus Simulator — Engine (Godot 4.7.2, desktop)
 
-A clean-room, reimplementation-style engine for Bus Simulator Indonesia
-(Bussid) 4.7.1 — **Godot 4.7.2 / GDScript, desktop-first (Linux +
-Windows)**. The model is [reVC](https://github.com/mrxenginner/reVC) (the
-open GTA:VC engine): **this repository is only an engine — it ships no
-game content at all.** Maps, roads, terrain, vegetation, buildings,
-halte positions, buses, sounds and gameplay values ALL come from the
-`.bspk` asset pack each player builds from **their own copy of the
-game**. No gameplay changes — the world you drive is the game's own
-scene, extracted 1:1.
+A clean-room bus-simulator engine — **Godot 4.7.2 / GDScript, desktop-first
+(Linux + Windows)**. The model is [reVC](https://github.com/mrxenginner/reVC)
+(the open GTA:VC engine): **this repository is only an engine — it ships no
+game content at all.** Maps, roads, terrain, vegetation, buildings, stops,
+buses, sounds and gameplay values ALL come from the `.bspk` resource pack
+each player provides (built from their own copy of a bus-simulator game —
+`tools/bussid_pack.py` converts Bussid XAPKs, the reference source). The
+engine is English-first and content-agnostic: any world, any bus, any
+currency — the pack decides ([docs/PACK_SPEC.md](docs/PACK_SPEC.md) is the
+full format specification).
 
 > Formerly a Bevy/wasm web build; the web target was dropped with the
 > engine rewrite (see AGENTS.md §6 for the reasons — threaded wasm needs
@@ -22,27 +23,42 @@ scene, extracted 1:1.
    python3 tools/bussid_pack.py pack BusSimulatorIndonesia_4.7.1.xapk
    ```
    The pack contains the real map (every scene instance with its real
-   transform, terrain + height grid, halte stops at their real
-   positions, SPBU fuel stops, AI-traffic vehicle models), the real bus
-   (mesh parts + livery textures + wheel spec), the game's sky/ambient
-   colors, horn/engine sounds, and gameplay values.
+   transform, terrain + height grid, stops at their real positions, fuel
+   stations, AI-traffic vehicle models), the real bus (mesh parts + livery
+   textures + wheel spec), the game's sky/ambient colors, horn/engine
+   sounds, and gameplay values.
 
 2. Run the engine with the pack:
    ```
    godot --path game -- --bspack=/path/to/bussid.bspk
    ```
-   …or use a release export and drop the `.bspk` path into the in-game
-   loader (path or URL — the last pack is remembered). The hosted
-   sample: `godot --path game -- --url=https://rohandacoder.github.io/BusSimulator/sample.bspk`
+   …or use a release export and load the `.bspk` in **Load Content…**
+   (file, URL, or one of your recent packs — the last pack is remembered
+   across runs). The hosted sample:
+   `godot --path game -- --url=https://rohandacoder.github.io/BusSimulator/sample.bspk`
 
-3. ENTER to drive.
+3. Click **Drive** (or press Enter).
+
+## The screens
+
+- **Title** — destination board with the roll sign and the loaded pack's
+  manifest; **Drive / Load Content… / Settings / Quit**.
+- **Load Content** — pack loader: file path + browser, download URL, and
+  recent packs. A successful load closes the screen automatically and
+  unlocks Drive.
+- **Settings** — master volume, mute, fullscreen, V-Sync (applied live,
+  persisted across runs).
+- **Pause** (Esc while driving) — resume / settings / main menu / quit.
+- **Drive HUD** — next-stop destination sign with distance, cash readout,
+  instrument cluster (speed, passengers, crashes, distance, fuel) and a
+  controls hint that fades away.
 
 ## Controls
 
 W/S/A/D or arrows — drive · SPACE handbrake · H horn · C camera (chase /
-driver / cinematic) · R reset to spawn · M mute · ENTER drive · ESC menu.
-Pull over at halte stops to board passengers and earn the fare; stop at
-a SPBU to refuel.
+driver / cinematic) · R reset to spawn · M mute · ENTER confirm · ESC
+pause / back. Pull over at stops to board passengers and earn the fare;
+stop at a fuel station to refuel.
 
 ## CLI flags
 
@@ -52,6 +68,7 @@ a SPBU to refuel.
 | `--auto-start` | enter DRIVE as soon as a pack is loaded |
 | `--demo` | self-driving bus (trailers / screenshots) |
 | `--at=X,Z[,YAW]` | start the bus somewhere else (the pack spawn is a depot parking bay) |
+| `--ui=SCREEN` | bring a screen up before `--shot` captures it (title / load / settings / pause) |
 | `--shot=PATH` | save a viewport screenshot after a moment, then quit |
 | `--debug` | verbose `dlog` logging (F4 toggles at runtime) |
 | `--host` / `--join ADDR` | multiplayer skeleton smoke test (see below) |
@@ -64,18 +81,19 @@ recent log tail).
 ```sh
 python3 tools/font_build.py   # first: UI fonts (generated, never committed — needs fonttools)
 godot --headless --path game --import        # then: class cache
-godot --headless --path game res://tests/test_scene.tscn   # 65 checks, exit-code gate
-godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk
+godot --headless --path game res://tests/test_scene.tscn   # 95 checks, exit-code gate
+godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk   # 77 incl. the real-pack integration
 ```
 
 The suite parses every script in the project, unit-tests the BMSH mesh
 format / coordinate mirroring / road network (including the deterministic
-traffic LCG), writes a synthetic `.bspk` STORED zip on the fly and boots
-the full app on it, then — with `--bspack=` — loads a real pack, builds
-the world and smoke-drives the bus. See `AGENTS.md` for the full
-workflow, the architecture invariants (world-space traffic, standalone
-camera, the mirroring rules) and the GDScript pitfalls this engine's
-history discovered.
+traffic LCG), writes a synthetic `.bspk` STORED zip on the fly, verifies the
+full screen flow (title → load content → auto-close → drive → pause →
+settings) and boots the whole app on the synthetic pack, then — with
+`--bspack=` — loads a real pack, builds the world and smoke-drives the bus.
+See `AGENTS.md` for the full workflow, the architecture invariants
+(world-space traffic, standalone camera, the mirroring rules) and the
+GDScript pitfalls this engine's history discovered.
 
 ## Multiplayer (planned)
 

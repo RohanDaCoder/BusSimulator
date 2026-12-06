@@ -19,7 +19,8 @@ env:
 
 jobs:
   test:
-    name: gate (fonts + import + tests + def-grep)
+    # job id "test": shows up under each caller as "<caller> / test" — no
+    # duplicated names on the run page
     runs-on: ubuntu-latest
     permissions:
       contents: read
