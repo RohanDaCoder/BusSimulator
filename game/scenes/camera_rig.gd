@@ -17,7 +17,7 @@ func set_menu_subject(bus: Node3D) -> void:
 	bus_ref = bus
 
 
-def _init() -> void:
+func _init() -> void:
 	current = true
 	fov = 60.0
 
@@ -36,13 +36,13 @@ func set_menu_pose() -> void:
 	_first_frame = true
 
 
-def cycle() -> void:
+func cycle() -> void:
 	mode = (mode + 1) % MODES.size()
 	_first_frame = true
 	Debug.dlog("[input] camera -> %s" % MODES[mode])
 
 
-def mode_name() -> String:
+func mode_name() -> String:
 	return MODES[mode]
 
 

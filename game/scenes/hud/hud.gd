@@ -30,7 +30,7 @@ func _ready() -> void:
 	_build_debug_overlay()
 
 
-def _process(dt: float) -> void:
+func _process(dt: float) -> void:
 	var driving := Game.state == Game.State.DRIVE and world != null and world.bus != null
 	menu_panel.visible = Game.state == Game.State.MENU
 	route_label.visible = driving
@@ -81,7 +81,7 @@ func refresh_menu() -> void:
 	menu_enter.visible = p.can_drive()
 
 
-def _build_menu() -> void:
+func _build_menu() -> void:
 	menu_panel = CenterContainer.new()
 	menu_panel.name = "Menu"
 	menu_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -164,11 +164,11 @@ def _build_menu() -> void:
 	add_child(file_dialog)
 
 
-def _open_file_dialog() -> void:
+func _open_file_dialog() -> void:
 	file_dialog.popup_centered_ratio(0.6)
 
 
-def _load_from_fields() -> void:
+func _load_from_fields() -> void:
 	if url_edit.text.strip_edges() != "":
 		Game._download_pack(url_edit.text.strip_edges())
 		url_edit.text = ""
@@ -184,7 +184,7 @@ def _load_from_fields() -> void:
 # drive HUD
 # ---------------------------------------------------------------------------
 
-def _build_drive_hud() -> void:
+func _build_drive_hud() -> void:
 	route_label = _label("", 17, Control.PRESET_TOP_LEFT, Vector2(20, 16))
 	add_child(route_label)
 
@@ -201,7 +201,7 @@ def _build_drive_hud() -> void:
 	add_child(toast_label)
 
 
-def _update_drive_hud() -> void:
+func _update_drive_hud() -> void:
 	var bus = world.bus
 	speed_label.text = "%d km/h" % int(bus.kmh())
 	money_label.text = "Rp %d" % bus.money
@@ -222,7 +222,7 @@ def _update_drive_hud() -> void:
 		route_label.text = "Semua halte terlayani"
 
 
-def show_toast(text: String) -> void:
+func show_toast(text: String) -> void:
 	_toast_text = text
 	_toast_time = 3.5
 
@@ -231,13 +231,13 @@ def show_toast(text: String) -> void:
 # debug overlay (F3)
 # ---------------------------------------------------------------------------
 
-def _build_debug_overlay() -> void:
+func _build_debug_overlay() -> void:
 	debug_label = _label("", 13, Control.PRESET_TOP_LEFT, Vector2(20, 52))
 	debug_label.visible = false
 	add_child(debug_label)
 
 
-def _debug_text() -> String:
+func _debug_text() -> String:
 	var t := "BUS SIM DEBUG  (F3 overlay - F4 log - --debug)\n"
 	var keys := Debug.stats.keys()
 	keys.sort()
@@ -253,7 +253,7 @@ def _debug_text() -> String:
 	return t
 
 
-def _label(text: String, size: int, preset: int = -1, offset: Vector2 = Vector2.ZERO) -> Label:
+func _label(text: String, size: int, preset: int = -1, offset: Vector2 = Vector2.ZERO) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", size)

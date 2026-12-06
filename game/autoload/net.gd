@@ -68,7 +68,7 @@ func join(address: String) -> bool:
 	return true
 
 
-def leave() -> void:
+func leave() -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	active = false
 	print("net: left session")

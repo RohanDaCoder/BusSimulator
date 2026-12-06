@@ -106,7 +106,7 @@ func _check_collisions() -> void:
 			return
 
 
-def _serve_stops(dt: float) -> void:
+func _serve_stops(dt: float) -> void:
 	# port of serve_stops: board at real haltes, refuel at real SPBU positions
 	if haltes.is_empty():
 		return
@@ -162,7 +162,7 @@ def _serve_stops(dt: float) -> void:
 				Game.toast.emit("Isi bensin penuh - Rp %d" % cost)
 
 
-def _nearest_unserved_halte() -> int:
+func _nearest_unserved_halte() -> int:
 	var best_d := INF
 	var best_i := -1
 	for zone in haltes:
@@ -182,7 +182,7 @@ def _nearest_unserved_halte() -> int:
 # building (port of pack_scene.rs)
 # ---------------------------------------------------------------------------
 
-def _build_environment(map: Dictionary) -> void:
+func _build_environment(map: Dictionary) -> void:
 	var sky: Array = map.get("sky_color", [0.55, 0.72, 0.94])
 	var ambient: Array = map.get("ambient_color", [1.0, 0.98, 0.92])
 	var sky_color := Color(sky[0], sky[1], sky[2])
@@ -213,7 +213,7 @@ def _build_environment(map: Dictionary) -> void:
 		Debug.dlog("[sky] pack sky color %s, ambient %s" % [str(sky), str(ambient)])
 
 
-def _build_terrain(map: Dictionary) -> int:
+func _build_terrain(map: Dictionary) -> int:
 	var t = map.get("terrain", null)
 	if typeof(t) != TYPE_DICTIONARY:
 		return 0
@@ -291,7 +291,7 @@ func _build_instances(map: Dictionary) -> int:
 	return spawned
 
 
-def _build_road_network(map: Dictionary) -> RoadNetwork:
+func _build_road_network(map: Dictionary) -> RoadNetwork:
 	var markers := PackedVector3Array()
 	var instances: Array = map.get("instances", [])
 	for inst_v in instances:
@@ -307,7 +307,7 @@ def _build_road_network(map: Dictionary) -> RoadNetwork:
 	return road_net
 
 
-def _build_haltes(map: Dictionary) -> void:
+func _build_haltes(map: Dictionary) -> void:
 	var haltes_defs: Array = map.get("haltes", [])
 	var solids_defs: Array = map.get("solids", [])
 	var person_mat := StandardMaterial3D.new()
@@ -349,7 +349,7 @@ def _build_haltes(map: Dictionary) -> void:
 				"name": str(h.get("name", "")), "passengers": passengers})
 
 
-def _build_spbu(map: Dictionary) -> void:
+func _build_spbu(map: Dictionary) -> void:
 	for s in map.get("spbu", []):
 		var sd: Dictionary = s
 		var pos: Array = sd.get("pos", [0.0, 0.0, 0.0])
@@ -402,7 +402,7 @@ func _build_solids(map: Dictionary, road_net: RoadNetwork) -> void:
 		Debug.dlog("[scene] %d stop/fuel zone colliders and %d over-broad building circles board or clear instead of block" % [n_zone, n_road])
 
 
-def _setup_audio() -> void:
+func _setup_audio() -> void:
 	var audio: Dictionary = pack.manifest.get("audio", {})
 	var horn_path := str(audio.get("horn", ""))
 	if horn_path != "" and pack.files.has(horn_path):
@@ -423,7 +423,7 @@ def _setup_audio() -> void:
 			engine_player.play()
 
 
-def _update_engine_audio() -> void:
+func _update_engine_audio() -> void:
 	if engine_player == null:
 		return
 	var target_pitch := 0.85 + clampf(bus.kmh() / 90.0, 0.0, 1.2) * 0.5
@@ -435,32 +435,32 @@ def _update_engine_audio() -> void:
 # actions routed from main.gd
 # ---------------------------------------------------------------------------
 
-def set_menu_camera() -> void:
+func set_menu_camera() -> void:
 	if camera != null:
 		camera.set_menu_pose()
 
 
-def cycle_camera() -> void:
+func cycle_camera() -> void:
 	if camera != null:
 		camera.cycle()
 
 
-def reset_bus() -> void:
+func reset_bus() -> void:
 	if bus != null:
 		bus.reset_bus()
 
 
-def play_horn() -> void:
+func play_horn() -> void:
 	if horn_player != null:
 		horn_player.play()
 
 
-def toggle_mute() -> void:
+func toggle_mute() -> void:
 	muted = not muted
 	Debug.dlog("[audio] mute %s" % ("ON" if muted else "OFF"))
 
 
-def _push_stats() -> void:
+func _push_stats() -> void:
 	Debug.set_stat("fps", Engine.get_frames_per_second())
 	Debug.set_stat("state", Game.STATE_NAMES[Game.state])
 	Debug.set_stat("bus.kmh", int(bus.kmh()))

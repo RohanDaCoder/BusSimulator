@@ -8,3 +8,7 @@ __pycache__/
 # (or fetched from the live site for local dev, see web/README.md)
 web/node_modules/
 web/src/engine/
+
+# godot editor cache + exported builds (generated, never committed)
+game/.godot/
+game/builds/

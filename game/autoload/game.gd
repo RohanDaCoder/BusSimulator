@@ -46,7 +46,7 @@ func _init() -> void:
 	}
 
 
-def _ready() -> void:
+func _ready() -> void:
 	if "--debug" in args:
 		Debug.enabled = true
 		Debug.overlay_visible = true
@@ -67,7 +67,7 @@ def _ready() -> void:
 	set_state(State.MENU)
 
 
-def set_state(s: int) -> void:
+func set_state(s: int) -> void:
 	if s == state:
 		return
 	Debug.dlog("[flow] state %s -> %s" % [STATE_NAMES[state], STATE_NAMES[s]])
@@ -76,7 +76,7 @@ def set_state(s: int) -> void:
 	state_changed.emit(old, s)
 
 
-def can_drive() -> bool:
+func can_drive() -> bool:
 	return pack != null and pack.can_drive()
 
 
@@ -104,7 +104,7 @@ func _download_pack(url: String) -> void:
 		toast.emit("Cannot start download: %s" % error_string(err))
 
 
-def _on_download_done(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+func _on_download_done(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or code < 200 or code >= 300:
 		toast.emit("Download failed (result %d, code %d)" % [result, code])
 		return
@@ -118,7 +118,7 @@ def _on_download_done(result: int, code: int, _headers: PackedStringArray, body:
 	load_pack_path(ProjectSettings.globalize_path(path))
 
 
-def _apply_pack(p) -> void:
+func _apply_pack(p) -> void:
 	pack = p
 	var g: Dictionary = p.gameplay
 	if not g.is_empty():
@@ -126,12 +126,12 @@ def _apply_pack(p) -> void:
 			if g.has(key):
 				cfg[key] = g[key]
 		Debug.dlog("[config] gameplay from pack: fare %d, crash %d, start %d, batch %d, spbu %d" % [
-			cfg["fare"], cfg["crash_cost"], cfg["start_money"], cfg["board_batch"], cfg["spbu_refill_cost"])
+			cfg["fare"], cfg["crash_cost"], cfg["start_money"], cfg["board_batch"], cfg["spbu_refill_cost"]])
 	_settings_set("last_pack", p.source_path)
 	pack_changed.emit()
 
 
-def _settings_get(key: String, fallback: String) -> String:
+func _settings_get(key: String, fallback: String) -> String:
 	var cf := ConfigFile.new()
 	if cf.load("user://settings.cfg") != OK:
 		return fallback
@@ -139,14 +139,14 @@ def _settings_get(key: String, fallback: String) -> String:
 	return str(v)
 
 
-def _settings_set(key: String, value: String) -> void:
+func _settings_set(key: String, value: String) -> void:
 	var cf := ConfigFile.new()
 	cf.load("user://settings.cfg")
 	cf.set_value("game", key, value)
 	cf.save("user://settings.cfg")
 
 
-def _arg_value(prefix: String) -> String:
+func _arg_value(prefix: String) -> String:
 	for a in args:
 		if a.begins_with(prefix):
 			return a.substr(prefix.length())
@@ -175,7 +175,7 @@ func _register_input() -> void:
 	_action("back_menu", [KEY_ESCAPE])
 
 
-def _action(name: String, keys: Array) -> void:
+func _action(name: String, keys: Array) -> void:
 	if InputMap.has_action(name):
 		return
 	InputMap.add_action(name)
