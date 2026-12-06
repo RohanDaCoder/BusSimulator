@@ -24,6 +24,13 @@ extends RefCounted
 ## quaternion — and parse_bmsh flips the winding once more, because Godot
 ## renders clockwise front faces. Pack world and engine world stay in
 ## exact 1:1 correspondence.
+##
+## Validation: every shape the engine reads (manifest, map sections, bus
+## files, gameplay values, transforms) is checked in _validate/_load_* BEFORE
+## anything consumes it. A malformed pack is REJECTED with a readable reason
+## (load_from_path sets last_load_error; the load screen shows it and stays
+## open for another try) — never crashed on. Missing keys are fine (the
+## documented defaults apply); wrong-typed or truncated values are not.
 
 const BMSH_MAGIC := 0x48534D42  # "BMSH" as little-endian u32
 
@@ -43,12 +50,27 @@ var _meshes: Dictionary = {}             # mesh id -> ArrayMesh (null = bad)
 var _mats: Dictionary = {}               # material key -> StandardMaterial3D
 
 
-## Load a .bspk from a filesystem path. Returns null on any failure.
+## The reason the last load was rejected ("" when the last load succeeded).
+## Game.load_pack_path surfaces this to the player; the tests assert on it.
+static var last_load_error := ""
+
+
+## Load a .bspk from a filesystem path. Returns null on any failure — a
+## malformed pack is rejected with a reason in last_load_error, never a
+## crash.
 static func load_from_path(path: String) -> BspkPack:
+	last_load_error = ""
 	var p := BspkPack.new()
 	if p._open(path):
 		return p
 	return null
+
+
+## Fail a load with a player-readable reason (returns false for _open).
+func _reject(reason: String) -> bool:
+	last_load_error = reason
+	push_error("[pack] rejected '%s' — %s" % [source_path, reason])
+	return false
 
 
 ## ------------------------------------------------------------------ queries
@@ -164,40 +186,232 @@ func get_instance_material(texture_id: String, color) -> StandardMaterial3D:
 	return mat
 
 
+## ------------------------------------------------------------------ validation
+
+## A number (JSON ints and floats both).
+static func _is_num(v) -> bool:
+	return typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT
+
+
+## `d[key]` coerced to a numeric array of at least `n` entries: a missing,
+## wrong-typed or short entry degrades to the fallback instead of crashing
+## (the loader validates; this is the safety net under to_transform).
+static func _nums(d: Dictionary, key: String, fallback: Array) -> Array:
+	var v = d.get(key, fallback)
+	if typeof(v) != TYPE_ARRAY:
+		return fallback
+	var out: Array = fallback.duplicate()
+	for i in out.size():
+		if i < (v as Array).size() and _is_num((v as Array)[i]):
+			out[i] = (v as Array)[i]
+	return out
+
+
+## `d[key]` must be a numeric array of at least `n` entries when present;
+## returns "" when ok, else a reason naming the entry.
+static func _v_nums(d: Dictionary, key: String, n: int, where: String) -> String:
+	if not d.has(key):
+		return ""
+	var v = d[key]
+	if typeof(v) != TYPE_ARRAY or (v as Array).size() < n:
+		return "%s: '%s' must be an array of %d numbers" % [where, key, n]
+	for x in v:
+		if not _is_num(x):
+			return "%s: '%s' must contain only numbers" % [where, key]
+	return ""
+
+
+## A transform value must be an object with well-formed pos/rot/scale.
+static func _v_transform_pt(t, where: String) -> String:
+	if typeof(t) != TYPE_DICTIONARY:
+		return "%s: 'transform' must be an object" % where
+	var r := _v_nums(t, "pos", 3, where)
+	if r != "":
+		return r
+	r = _v_nums(t, "rot", 4, where)
+	if r != "":
+		return r
+	return _v_nums(t, "scale", 3, where)
+
+
+## Validate every shape the engine reads. Returns "" when the pack is
+## structurally sound, else a player-readable reason. Missing keys are fine
+## (the documented defaults apply); wrong-typed or truncated values are not.
+func _validate() -> String:
+	# JSON null means "absent" in pack sections: the reference packer writes
+	# null where a section has no data (real packs carry "terrain": null,
+	# "spawn": null, "sky_color": null...). Strip them first so every check
+	# below — and every consumer after — sees a plain missing key.
+	for d in [manifest, map]:
+		for k in d.keys():
+			if typeof(d[k]) == TYPE_NIL:
+				d.erase(k)
+	# --- manifest ---
+	var buses_v = manifest.get("buses", [])
+	if typeof(buses_v) == TYPE_STRING:
+		# very old packs wrote the bare bus id, not a list — accept that
+		buses_v = [buses_v]
+		manifest["buses"] = buses_v
+	if typeof(buses_v) != TYPE_ARRAY:
+		return "manifest 'buses' must be a list of bus directories"
+	for b in buses_v:
+		if typeof(b) != TYPE_STRING:
+			return "manifest 'buses' entries must be strings"
+	if manifest.has("map") and typeof(manifest["map"]) != TYPE_DICTIONARY:
+		return "manifest 'map' must be an object"
+	if manifest.has("audio") and typeof(manifest["audio"]) != TYPE_DICTIONARY:
+		return "manifest 'audio' must be an object"
+	if manifest.has("gameplay") and typeof(manifest["gameplay"]) != TYPE_STRING:
+		return "manifest 'gameplay' must be a path string"
+
+	# --- map: the scene instances ---
+	if map.has("instances"):
+		var iv = map["instances"]
+		if typeof(iv) != TYPE_ARRAY:
+			return "map 'instances' must be a list"
+		for i in (iv as Array).size():
+			var e = (iv as Array)[i]
+			if typeof(e) != TYPE_DICTIONARY:
+				return "map instances[%d] is not an object" % i
+			var where := "map instances[%d] ('%s')" % [i, str(e.get("name", "?"))]
+			if e.has("mesh") and typeof(e["mesh"]) != TYPE_STRING:
+				return "%s: 'mesh' must be a string" % where
+			if e.has("transform"):
+				var r := _v_transform_pt(e["transform"], where)
+				if r != "":
+					return r
+
+	# --- map: placed zones (both key spellings; see map_list) ---
+	for pair in [["stops", "haltes"], ["fuel_stations", "spbu"]]:
+		for k in pair:
+			if not map.has(k):
+				continue
+			var v = map[k]
+			if typeof(v) != TYPE_ARRAY:
+				return "map '%s' must be a list" % k
+			for i in (v as Array).size():
+				var e = (v as Array)[i]
+				if typeof(e) != TYPE_DICTIONARY:
+					return "map '%s'[%d] is not an object" % [k, i]
+				var r := _v_nums(e, "pos", 3, "map '%s'[%d]" % [k, i])
+				if r != "":
+					return r
+	if map.has("solids"):
+		var sv = map["solids"]
+		if typeof(sv) != TYPE_ARRAY:
+			return "map 'solids' must be a list"
+		for i in (sv as Array).size():
+			var e = (sv as Array)[i]
+			if typeof(e) != TYPE_DICTIONARY:
+				return "map 'solids'[%d] is not an object" % i
+			var where := "map 'solids'[%d]" % i
+			var r := _v_nums(e, "pos", 3, where)
+			if r != "":
+				return r
+			if e.has("radius") and not _is_num(e["radius"]):
+				return "%s: 'radius' must be a number" % where
+
+	# --- map: traffic, terrain, heightmap, spawn, colors, names ---
+	if map.has("traffic"):
+		var tv = map["traffic"]
+		if typeof(tv) != TYPE_ARRAY:
+			return "map 'traffic' must be a list"
+		for i in (tv as Array).size():
+			var e = (tv as Array)[i]
+			if typeof(e) != TYPE_DICTIONARY:
+				return "map 'traffic'[%d] is not an object" % i
+			if e.has("mesh") and typeof(e["mesh"]) != TYPE_STRING:
+				return "map 'traffic'[%d]: 'mesh' must be a string" % i
+	if map.has("terrain"):
+		var t = map["terrain"]
+		if typeof(t) != TYPE_DICTIONARY:
+			return "map 'terrain' must be an object"
+		var r := _v_nums(t, "size", 3, "map 'terrain'")
+		if r != "":
+			return r
+		r = _v_nums(t, "pos", 3, "map 'terrain'")
+		if r != "":
+			return r
+		if t.has("mesh") and typeof(t["mesh"]) != TYPE_STRING:
+			return "map 'terrain': 'mesh' must be a string"
+	if map.has("heightmap"):
+		var hm = map["heightmap"]
+		if typeof(hm) != TYPE_DICTIONARY:
+			return "map 'heightmap' must be an object"
+		for k in ["w", "h", "cell", "y_min", "y_scale"]:
+			if hm.has(k) and not _is_num(hm[k]):
+				return "map 'heightmap': '%s' must be a number" % k
+		if hm.has("file") and typeof(hm["file"]) != TYPE_STRING:
+			return "map 'heightmap': 'file' must be a string"
+	var rc := _v_nums(map, "sky_color", 3, "map")
+	if rc != "":
+		return rc
+	rc = _v_nums(map, "ambient_color", 3, "map")
+	if rc != "":
+		return rc
+	if map.has("spawn"):
+		var sp = map["spawn"]
+		if typeof(sp) != TYPE_DICTIONARY:
+			return "map 'spawn' must be an object"
+		var r := _v_nums(sp, "pos", 3, "map 'spawn'")
+		if r != "":
+			return r
+		r = _v_nums(sp, "rot", 4, "map 'spawn'")
+		if r != "":
+			return r
+	if map.has("stop_names") and typeof(map["stop_names"]) != TYPE_ARRAY:
+		return "map 'stop_names' must be a list"
+	if map.has("grass_texture") and typeof(map["grass_texture"]) != TYPE_STRING:
+		return "map 'grass_texture' must be a string"
+	return ""
+
+
 ## ------------------------------------------------------------------ loading
 
 func _open(path: String) -> bool:
 	source_path = path
 	if not FileAccess.file_exists(path):
-		push_error("[pack] no such file: %s" % path)
-		return false
+		return _reject("no such file: %s" % path)
 	# NOTE: res:// overlay persists for the process lifetime — entries from
 	# a previously loaded pack linger. Files are only ever read through the
 	# CURRENT manifest's paths, so staleness is harmless in practice.
 	var zip_path := _stage_zip(path)
 	if zip_path == "" or not ProjectSettings.load_resource_pack(zip_path, true):
-		push_error("[pack] load_resource_pack failed for %s" % path)
-		return false
+		return _reject("not a valid .bspk (ZIP) archive")
 	var t0 := Time.get_ticks_msec()
 	var mbytes := _read("manifest.json")
 	if mbytes.is_empty():
-		push_error("[pack] no manifest.json in %s — not a .bspk?" % path)
-		return false
-	manifest = JSON.parse_string(mbytes.get_string_from_utf8())
-	if typeof(manifest) != TYPE_DICTIONARY:
-		push_error("[pack] manifest.json is not valid JSON")
-		manifest = {}
-		return false
+		return _reject("no manifest.json inside — not a .bspk pack")
+	# parse into an untyped local first: parse_string returns null on garbage
+	# or an Array on valid-but-wrong JSON, and assigning either into the
+	# typed `manifest` Dictionary is itself a script crash (this was the
+	# original invalid-pack crash)
+	var parsed = JSON.parse_string(mbytes.get_string_from_utf8())
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return _reject("manifest.json is not a JSON object")
+	manifest = parsed
 	var map_v = manifest.get("map", {})
 	map = map_v if typeof(map_v) == TYPE_DICTIONARY else {}
+
+	# Validate every shape the engine reads before anything consumes it: a
+	# malformed pack is rejected here with a readable reason instead of
+	# crashing the world build later.
+	var reason := _validate()
+	if reason != "":
+		return _reject(reason)
+
 	Debug.dlog("[pack] manifest ok: '%s' (format %s, packer %s, unity %s, buses %s)" % [
 			str(manifest.get("name", "?")), str(manifest.get("format", "?")),
 			str(manifest.get("packer", "-")), str(manifest.get("unity_version", "-")),
 			str(manifest.get("buses", []))])
 	_load_heightmap()
 	_preload_map_files()
-	_load_gameplay()
-	_load_bus()
+	reason = _load_gameplay()
+	if reason != "":
+		return _reject(reason)
+	reason = _load_bus()
+	if reason != "":
+		return _reject(reason)
 	Debug.dlog("[pack] map '%s': %d instances, %d stops, %d fuel stations, %d solids, terrain %s, traffic %d, spawn %s, heightmap %s" % [
 		map_name(), map.get("instances", []).size(), map_list(map, "stops", "haltes").size(),
 		map_list(map, "fuel_stations", "spbu").size(), map.get("solids", []).size(),
@@ -276,24 +490,32 @@ func _load_heightmap() -> void:
 			w, h, str(hm.get("cell", 0)), str(hm.get("y_min", 0)), str(hm.get("y_scale", 0))])
 
 
-func _load_gameplay() -> void:
+func _load_gameplay() -> String:
 	var path := str(manifest.get("gameplay", ""))
 	if path == "":
-		return
+		return ""
 	_preload_file(path)
 	var g = JSON.parse_string(files.get(path, PackedByteArray()).get_string_from_utf8())
-	if typeof(g) == TYPE_DICTIONARY:
-		gameplay = g
-		Debug.dlog("[pack] gameplay: fare %s, crash %s, start %s" % [
-				str(gameplay.get("fare", "-")), str(gameplay.get("crash_cost", "-")),
-				str(gameplay.get("start_money", "-"))])
+	if typeof(g) != TYPE_DICTIONARY:
+		return "'%s' is not valid gameplay JSON (expected an object)" % path
+	gameplay = g
+	for k in ["fare", "crash_cost", "start_money", "board_batch",
+			"fuel_refill_cost", "spbu_refill_cost"]:
+		if gameplay.has(k) and not _is_num(gameplay[k]):
+			return "gameplay '%s' must be a number" % k
+	if gameplay.has("currency_symbol") and typeof(gameplay["currency_symbol"]) != TYPE_STRING:
+		return "gameplay 'currency_symbol' must be a string"
+	Debug.dlog("[pack] gameplay: fare %s, crash %s, start %s" % [
+			str(gameplay.get("fare", "-")), str(gameplay.get("crash_cost", "-")),
+			str(gameplay.get("start_money", "-"))])
+	return ""
 
 
-func _load_bus() -> void:
+func _load_bus() -> String:
 	var buses: Array = manifest.get("buses", [])
 	if buses.is_empty():
 		Debug.dlog("[pack] no bus in pack — this engine ships no buses of its own")
-		return
+		return ""
 	# packer 0.5 writes the full "buses/bus0" path, older packs the bare
 	# "bus0" — accept both
 	var dir := "buses/" + str(buses[0]).trim_prefix("buses/")
@@ -301,18 +523,42 @@ func _load_bus() -> void:
 	_preload_file(dir + "/parts.json")
 	var bj = JSON.parse_string(files.get(dir + "/bus.json", PackedByteArray()).get_string_from_utf8())
 	var pj = JSON.parse_string(files.get(dir + "/parts.json", PackedByteArray()).get_string_from_utf8())
-	if typeof(bj) != TYPE_DICTIONARY or typeof(pj) != TYPE_ARRAY:
-		Debug.dlog("[pack] bus dir '%s' incomplete or invalid" % dir)
-		return
+	if typeof(bj) != TYPE_DICTIONARY:
+		return "bus '%s': bus.json is missing or not a JSON object" % dir
+	if typeof(pj) != TYPE_ARRAY:
+		return "bus '%s': parts.json is missing or not a JSON list" % dir
 	bus_def = bj
 	bus_parts = pj
 	has_bus = true
-	for part in bus_parts:
+	var where := "bus '%s'" % bus_name()
+	if bus_def.has("dims") and typeof(bus_def["dims"]) != TYPE_DICTIONARY:
+		return "%s: 'dims' must be an object" % where
+	if bus_def.has("wheels"):
+		var wv = bus_def["wheels"]
+		if typeof(wv) != TYPE_ARRAY:
+			return "%s: 'wheels' must be a list" % where
+		for i in (wv as Array).size():
+			var w = (wv as Array)[i]
+			if typeof(w) != TYPE_DICTIONARY:
+				return "%s: wheels[%d] is not an object" % [where, i]
+			var r := _v_nums(w, "pos", 3, "%s wheels[%d]" % [where, i])
+			if r != "":
+				return r
+	for i in bus_parts.size():
+		var part = bus_parts[i]
+		if typeof(part) != TYPE_DICTIONARY:
+			return "%s: parts[%d] is not an object" % [where, i]
+		var pt = part.get("transform", null)
+		if pt != null:
+			var r2 := _v_transform_pt(pt, "%s parts[%d]" % [where, i])
+			if r2 != "":
+				return r2
 		_preload_file(str(part.get("mesh", "")))
 		_preload_file(str(part.get("texture", "")))
 	Debug.dlog("[pack] bus '%s': %d parts, %d wheels, dims %s" % [
-			bus_name(), bus_parts.size(), bus_def.get("wheels", []).size(),
+			bus_name(), bus_parts.size(), (bus_def.get("wheels", []) as Array).size(),
 			str(bus_def.get("dims", {}))])
+	return ""
 
 
 ## ------------------------------------------------------- transforms + meshes
@@ -320,9 +566,9 @@ func _load_bus() -> void:
 ## Unity LH -> engine RH mirror: negate X, conjugate the quaternion
 ## (matches the packer's mesh export with X negated + winding reversed).
 static func to_transform(d: Dictionary) -> Transform3D:
-	var pos: Array = d.get("pos", [0.0, 0.0, 0.0])
-	var rot: Array = d.get("rot", [0.0, 0.0, 0.0, 1.0])
-	var scale: Array = d.get("scale", [1.0, 1.0, 1.0])
+	var pos := _nums(d, "pos", [0.0, 0.0, 0.0])
+	var rot := _nums(d, "rot", [0.0, 0.0, 0.0, 1.0])
+	var scale := _nums(d, "scale", [1.0, 1.0, 1.0])
 	var q := Quaternion(float(rot[0]), -float(rot[1]), -float(rot[2]), float(rot[3]))
 	var b := Basis(q).scaled(Vector3(float(scale[0]), float(scale[1]), float(scale[2])))
 	return Transform3D(b, Vector3(-float(pos[0]), float(pos[1]), float(pos[2])))

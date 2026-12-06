@@ -156,6 +156,10 @@ func _build() -> void:
         warn_label = Label.new()
         warn_label.theme_type_variation = "WarnLine"
         warn_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+        # min WIDTH bounds the wrap (a naked autowrap label can be laid out
+        # at 1 px while its screen is hidden and explode to thousands of px
+        # of minimum height - see AGENTS.md §3b)
+        warn_label.custom_minimum_size = Vector2(380, 0)
         warn_label.visible = false
         vb.add_child(warn_label)
 
@@ -165,7 +169,7 @@ func _build() -> void:
         explainer_label.text = "The engine ships no content — no map, no bus, no sounds. " \
                         + "Build a .bspk resource pack from your own XAPK with tools/bussid_pack.py, " \
                         + "or load one from Load Content…"
-        explainer_label.custom_minimum_size = Vector2(0, 84)
+        explainer_label.custom_minimum_size = Vector2(380, 84)
         vb.add_child(explainer_label)
 
         _spacer(vb, 16, true)
@@ -258,6 +262,16 @@ func roll_led() -> void:
         var tw := create_tween()
         tw.tween_property(led_label, "position", Vector2.ZERO, 0.35) \
                         .set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+## A pack-load failure from outside this screen (a --bspack= that failed at
+## boot): show the reason persistently — the toast alone is too short-lived
+## for a message the player may need to read twice.
+func show_warning(text: String) -> void:
+        if warn_label == null:
+                return
+        warn_label.text = text
+        warn_label.visible = text != ""
 
 
 func _set_text(l: Label, text: String) -> void:

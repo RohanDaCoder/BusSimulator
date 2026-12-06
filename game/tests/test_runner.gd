@@ -25,6 +25,7 @@ func _ready() -> void:
         _unit_bmsh()
         _unit_road_network()
         _fixture_pack()
+        _run_invalid_packs()
         if _arg_value("--bspack=") != "":
                 _run_real_pack_integration()
         else:
@@ -315,6 +316,113 @@ func _fixture_pack() -> void:
         _check("fixture: collider part flagged by bmsh_size", BspkPack.bmsh_size(p.file("buses/bus0/collider.bmsh")).x > 9.0)
 
 
+# ---------------------------------------------------------------------------
+# invalid / old packs are REJECTED with a reason, never crashed on (the
+# crash battery: every malformed shape that used to take the engine down)
+# ---------------------------------------------------------------------------
+
+func _map_manifest(map_section) -> Dictionary:
+        return {"format": 2, "name": "X", "buses": ["buses/bus0"], "map": map_section}
+
+
+func _base_bus_files() -> Dictionary:
+        var quad := [
+                Vector3(-1.0, 0.0, -1.0), Vector3(1.0, 0.0, -1.0),
+                Vector3(1.0, 0.0, 1.0), Vector3(-1.0, 0.0, 1.0),
+        ]
+        return {
+                "buses/bus0/bus.json": JSON.stringify({"name": "Test Bus",
+                                "dims": {"length": 10.0, "width": 2.5, "height": 3.0},
+                                "max_speed_kmh": 80.0, "wheels": []}).to_utf8_buffer(),
+                "buses/bus0/parts.json": JSON.stringify([]).to_utf8_buffer(),
+                "map/m1.bmsh": _bmsh_bytes(3, quad, [0, 1, 2, 0, 2, 3]),
+        }
+
+
+## Write an invalid pack: `manifest` is a Dictionary/Array (stringified), a
+## raw String (verbatim bytes) or null (the entry is omitted); `extra`
+## overrides entries (corrupt bus.json, gameplay.json...).
+func _write_variant(name: String, manifest, extra: Dictionary = {}) -> String:
+        var path := ProjectSettings.globalize_path("user://invalid_%s.bspk" % name)
+        var entries := _base_bus_files()
+        if manifest is Dictionary or manifest is Array:
+                entries["manifest.json"] = JSON.stringify(manifest).to_utf8_buffer()
+        elif manifest is String:
+                entries["manifest.json"] = (manifest as String).to_utf8_buffer()
+        for k in extra.keys():
+                entries[k] = extra[k]
+        _write_stored_zip(path, entries)
+        return path
+
+
+## The pack must be rejected AND carry a player-readable reason (optionally
+## matching `wants`) — the load screen shows exactly this string.
+func _rejects(name: String, manifest, extra: Dictionary = {}, wants := "") -> void:
+        var p := BspkPack.load_from_path(_write_variant(name, manifest, extra))
+        var ok := p == null and BspkPack.last_load_error != ""
+        if ok and wants != "":
+                ok = BspkPack.last_load_error.contains(wants)
+        _check("reject: %s" % name, ok)
+        if p == null and not ok:
+                print("       (reason: %s)" % BspkPack.last_load_error)
+
+
+func _run_invalid_packs() -> void:
+        print("=== invalid packs: rejected with a reason, never crashed ===")
+        # a file that is not a zip at all
+        var garbage := ProjectSettings.globalize_path("user://invalid_garbage.bspk")
+        var f := FileAccess.open(garbage, FileAccess.WRITE)
+        f.store_string("this is definitely not a zip archive")
+        f.close()
+        _check("reject: not a zip archive",
+                        BspkPack.load_from_path(garbage) == null and BspkPack.last_load_error != "")
+
+        # container / manifest level
+        _rejects("no manifest.json", null)
+        _rejects("garbage manifest", "{ this is not json")
+        _rejects("manifest not an object", [1, 2, 3])
+        _rejects("map is a string", _map_manifest("jakarta"), {}, "must be an object")
+        _rejects("buses is a number", {"format": 2, "buses": 7})
+
+        # map section shapes
+        _rejects("instances not a list", _map_manifest({"instances": "many"}))
+        _rejects("instance not an object", _map_manifest({"instances": ["oops"]}))
+        _rejects("instance short pos", _map_manifest({"instances": [
+                        {"mesh": "map/m1.bmsh", "transform": {"pos": [1.0, 2.0]}}]}), {}, "pos")
+        _rejects("stops short pos", _map_manifest({"stops": [{"name": "X", "pos": [1.0]}]}))
+        _rejects("solids not a list", _map_manifest({"solids": 5}))
+        _rejects("sky_color is a string", _map_manifest({"sky_color": "blue"}))
+        _rejects("spawn short rot", _map_manifest({"spawn": {"pos": [0, 0, 0], "rot": [0.0, 1.0]}}))
+        _rejects("heightmap is a string", _map_manifest({"heightmap": "nope"}))
+        _rejects("terrain is a string", _map_manifest({"terrain": "flat"}))
+
+        # declared but corrupt bus / gameplay files
+        _rejects("bus.json garbage", {"format": 2, "buses": ["buses/bus0"]},
+                        {"buses/bus0/bus.json": "not json".to_utf8_buffer()})
+        _rejects("wheels is a string", {"format": 2, "buses": ["buses/bus0"]},
+                        {"buses/bus0/bus.json": JSON.stringify({"name": "B", "wheels": "none"}).to_utf8_buffer()})
+        _rejects("parts entry not an object", {"format": 2, "buses": ["buses/bus0"]},
+                        {"buses/bus0/parts.json": JSON.stringify(["oops"]).to_utf8_buffer()})
+        _rejects("gameplay fare is a string", {"format": 2, "gameplay": "gameplay.json"},
+                        {"gameplay.json": JSON.stringify({"fare": "3500"}).to_utf8_buffer()})
+
+        # a missing file
+        _check("reject: no such file",
+                        BspkPack.load_from_path(ProjectSettings.globalize_path("user://nope.bspk")) == null
+                        and BspkPack.last_load_error != "")
+
+        # very old packs wrote the bare bus id instead of a list — still loads
+        var old := BspkPack.load_from_path(_write_variant("old_bare_bus", {"format": 2, "buses": "bus0"}))
+        _check("compat: bare-string 'buses' (very old packs) loads", old != null and old.has_bus)
+
+        # the reference packer writes JSON null where a section has no data
+        # (real packs carry "terrain": null, "spawn": null, "sky_color": null)
+        # — null means ABSENT, these must load, not reject
+        var nulls := BspkPack.load_from_path(_write_variant("null_sections", _map_manifest(
+                        {"terrain": null, "heightmap": null, "spawn": null, "sky_color": null})))
+        _check("compat: JSON-null sections mean absent (real packer output)", nulls != null)
+
+
 ## Minimal ZIP writer (STORED entries only) — the fixture needs no
 ## compression, and hand-rolling it keeps the test self-contained.
 func _write_stored_zip(path: String, entries: Dictionary) -> bool:
@@ -435,6 +543,14 @@ func _run_ui_flow() -> void:
         await get_tree().process_frame
         _check("ui: load screen opens", ui.load_screen.visible)
         _check("ui: title hidden behind the load screen", not ui.title_screen.visible)
+
+        # a FAILED load keeps the screen open with the reason — the player
+        # fixes the path and tries another pack (never a crash)
+        var bad := ProjectSettings.globalize_path("user://invalid_garbage.bspk")
+        _check("ui: invalid pack rejected from the loader", not Game.load_pack_path(bad))
+        await get_tree().process_frame
+        _check("ui: load screen stays open on failure", ui.load_screen.visible)
+        _check("ui: failure reason shown in the status line", ui.load_screen.status_label.text != "")
 
         # a successful load closes the load screen AUTOMATICALLY and unlocks
         # Drive on the title screen

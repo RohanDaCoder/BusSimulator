@@ -122,9 +122,13 @@ func _build() -> void:
         status_label = Label.new()
         status_label.name = "Status"
         status_label.theme_type_variation = "StatusLine"
-        status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+        # NEVER set text_overrun_behavior on an autowrapping label: on 4.7 the
+        # combination lays out zero lines and paints NOTHING (min collapses
+        # to 1x1) - the load failure reason was invisible until this was found.
+        # The min WIDTH bounds the hidden-before-layout wrap (a naked autowrap
+        # label wraps at 1 px and explodes its min height into the thousands).
         status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-        status_label.custom_minimum_size = Vector2(0, 20)
+        status_label.custom_minimum_size = Vector2(400, 20)
         vb.add_child(status_label)
 
         var back := Button.new()
@@ -168,6 +172,12 @@ func opened() -> void:
 # loading (local + URL) - the auto-close lives in the pack_changed handler
 # ---------------------------------------------------------------------------
 
+## Load whatever is in the path field (the Load button, Enter in the field,
+## a recent-pack click — and the --ui=load-error visual check).
+func attempt_load() -> void:
+        _load_from_path_field()
+
+
 func _load_from_path_field() -> void:
         var path := path_edit.text.strip_edges()
         if path == "":
@@ -209,6 +219,7 @@ func _on_load_failed(reason: String) -> void:
 func _status(text: String, color: Color) -> void:
         status_label.text = text
         status_label.add_theme_color_override("font_color", color)
+        Debug.dlog("[load] status: %s" % text)
 
 
 # ---------------------------------------------------------------------------

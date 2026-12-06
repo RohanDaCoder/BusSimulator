@@ -28,6 +28,18 @@ GUI is never needed and never to be opened by an agent.
   origin vX.Y.Z` → release.yml gates, exports Windows + Linux, and
   publishes the GitHub Release. Never publish a release by hand or from
   a branch push.
+- **If the GitHub token is invalid/expired/recycled and the push is
+  refused: ALWAYS produce a git bundle instead** — you cannot always
+  push, but the finished work must never be lost. Commit locally, then:
+  `git bundle create BusSimulator-<topic>.bundle main` (add `--tags` or
+  explicit tags when a release tag exists), copy it to
+  `download/`, and hand the user the exact commands to apply it:
+  `git clone BusSimulator-<topic>.bundle BusSimulator && cd BusSimulator
+  && git fetch origin main --tags 2>/dev/null; git push https://github.com/
+  RohanDaCoder/BusSimulator.git main --tags` (or from the existing clone:
+  `git fetch /path/to/BusSimulator-<topic>.bundle main && git merge
+  FETCH_HEAD`). Verify with `git bundle verify`. Do the same whenever the
+  sandbox recycles away an unpushed clone — the bundle IS the backup.
 
 ## 1. The CLI is the only interface (always)
 
@@ -52,9 +64,10 @@ pip install fonttools && python3 tools/font_build.py
 #    NOTHING that references a class_name can even parse)
 $GODOT --headless --path game --import
 
-# 2. full test suite (95 checks headless, 77 with a real --bspack:
+# 2. full test suite (120 checks headless, 99 with a real --bspack:
 #    parse-every-script, BMSH/RoadNetwork units, synthetic-pack pipeline,
-#    screen flow incl. the load-screen auto-close, app boot, drive smoke;
+#    the invalid-pack rejection battery, screen flow incl. the load-screen
+#    auto-close, app boot, drive smoke;
 #    exit code is meaningful — quit(1) on any failure)
 $GODOT --headless --path game res://tests/test_scene.tscn
 
@@ -70,9 +83,11 @@ grep -rn '^[[:space:]]*def ' game/   # MUST be empty
 In-game: Esc pauses while driving, Esc backs out of every screen.
 
 **Visual check (CLI, no editor):** the game saves its own screenshots.
-`--ui=SCREEN` (title / load / settings / pause) brings a specific screen up
-before `--shot` captures it; a drive HUD shot is `--auto-start --demo` (+
-`--at=X,Z[,YAW]` for a road spot — the pack spawn is a depot parking bay).
+`--ui=SCREEN` (title / load / load-error / settings / pause) brings a specific screen up
+before `--shot` captures it (`load-error` re-tries a failed `--bspack=` so
+the status line shows the rejection reason); a drive HUD shot is
+`--auto-start --demo` (+ `--at=X,Z[,YAW]` for a road spot — the pack spawn is
+a depot parking bay).
 
 ```sh
 Xvfb :99 -screen 0 1280x720x24 &
@@ -189,7 +204,18 @@ design system: tokens and rules live in `ui_theme.gd`'s header comment.
     `grow_vertical = GROW_DIRECTION_BEGIN` or the panel grows DOWN off-screen.
   - an autowrapping Label inside an HBox collapses its minimum width to one
     character (a 1-px vertical text column). Give it `custom_minimum_size.x`
-    or use `text_overrun_behavior` for single-line values.
+    or use `text_overrun_behavior` for single-line values — but NEVER on an
+    autowrapping label (next point).
+  - **`text_overrun_behavior` + `autowrap_mode` together lay out ZERO lines
+    and paint NOTHING** (the label's min collapses to 1x1, no crash, no
+    error — the load screen's error message was silently invisible until a
+    pixel-scan caught it). Overrun is for single-line labels only.
+  - **a naked autowrap Label (no `custom_minimum_size.x`) explodes its
+    minimum HEIGHT into the thousands** whenever it is laid out at ~1 px
+    width — which happens to a screen that goes `visible = false` BEFORE its
+    first layout pass (found via `--ui=load-error` + the probe: warn label
+    1365 px, explainer 3481 px, board 5293 px). Always give autowrap labels
+    a `custom_minimum_size.x`.
   - `Control` parents do not propagate children's min sizes: size any clip
     wrapper explicitly (see the title screen's LedWrap).
   - the tooltip property is `tooltip_text` (`hint_tooltip_text` is Godot 3

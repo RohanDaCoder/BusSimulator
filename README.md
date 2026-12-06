@@ -68,7 +68,7 @@ stop at a fuel station to refuel.
 | `--auto-start` | enter DRIVE as soon as a pack is loaded |
 | `--demo` | self-driving bus (trailers / screenshots) |
 | `--at=X,Z[,YAW]` | start the bus somewhere else (the pack spawn is a depot parking bay) |
-| `--ui=SCREEN` | bring a screen up before `--shot` captures it (title / load / settings / pause) |
+| `--ui=SCREEN` | bring a screen up before `--shot` captures it (title / load / load-error / settings / pause) |
 | `--shot=PATH` | save a viewport screenshot after a moment, then quit |
 | `--debug` | verbose `dlog` logging (F4 toggles at runtime) |
 | `--host` / `--join ADDR` | multiplayer skeleton smoke test (see below) |
@@ -81,8 +81,8 @@ recent log tail).
 ```sh
 python3 tools/font_build.py   # first: UI fonts (generated, never committed — needs fonttools)
 godot --headless --path game --import        # then: class cache
-godot --headless --path game res://tests/test_scene.tscn   # 95 checks, exit-code gate
-godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk   # 77 incl. the real-pack integration
+godot --headless --path game res://tests/test_scene.tscn   # 120 checks, exit-code gate
+godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk   # 99 incl. the real-pack integration
 ```
 
 The suite parses every script in the project, unit-tests the BMSH mesh

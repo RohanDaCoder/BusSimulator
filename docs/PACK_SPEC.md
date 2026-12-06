@@ -422,17 +422,61 @@ tool.)
    `res://` overlay persists for the process lifetime, but files are only
    ever read through the **current** manifest's paths, so staleness is
    harmless in practice. One pack per process run is the supported pattern.
-2. `manifest.json` must exist and parse as a JSON object — otherwise the
-   load fails loudly.
-3. Every referenced file (instance meshes/textures, terrain, traffic,
+2. `manifest.json` must exist and parse as a JSON object.
+3. **Structural validation** (below) — the load **fails with a reason**
+   before anything is consumed.
+4. Every referenced file (instance meshes/textures, terrain, traffic,
    audio, heightmap, bus parts) is preloaded into memory; missing files
    degrade gracefully (a skipped part, a gray material) and never fail the
    pack.
-4. The pack **can drive** when it has a bus (`buses[0]` resolves to a valid
+5. The pack **can drive** when it has a bus (`buses[0]` resolves to a valid
    `bus.json` object + `parts.json` array) **and** a scene
    (`instances` non-empty **or** `terrain` present).
-5. A successful load: fires `pack_changed`, remembers the pack as "last"
-   and "recent" (settings), and the Load Content screen closes itself.
+6. A successful load: fires `pack_changed`, remembers the pack as "last"
+   and "recent" (settings), and the Load Content screen closes itself. A
+   rejected load never crashes: the Load Content screen stays open with
+   the reason in its status line, and a `--bspack=` boot failure shows a
+   toast + the reason on the title screen.
+
+### Validation rules
+
+An invalid or old pack is **rejected with a player-readable reason**
+(`BspkPack.last_load_error`; the load screen shows it verbatim) — the engine
+never crashes on malformed content. The rules, in evaluation order:
+
+| Rejection | Reason string |
+| --- | --- |
+| file does not exist | `no such file: <path>` |
+| not a ZIP / corrupt archive | `not a valid .bspk (ZIP) archive` |
+| no `manifest.json` entry | `no manifest.json inside — not a .bspk pack` |
+| manifest is not a JSON object | `manifest.json is not a JSON object` |
+| `buses` is not a list (or entries not strings) | `manifest 'buses' must be a list of bus directories` |
+| `map` / `audio` not an object, `gameplay` not a path string | `manifest '<key>' must be an object / a path string` |
+| `instances` not a list, an entry not an object, a `mesh` not a string | `map instances[<i>] is not an object`, … |
+| a transform's `pos`/`rot`/`scale` missing numbers (≥3/≥4/≥3) | `<where>: 'pos' must be an array of 3 numbers` |
+| zone lists (`stops`/`haltes`, `fuel_stations`/`spbu`, `solids`) not lists or an entry lacks a 3-number `pos` | `map 'stops'[<i>] … must be an array of 3 numbers` |
+| `traffic`/`terrain`/`heightmap` wrong type, heightmap scalars not numbers | `map 'terrain' must be an object`, … |
+| `sky_color` / `ambient_color` not ≥3 numbers | `map: 'sky_color' must be an array of 3 numbers` |
+| `spawn` not an object with ≥3 `pos` + ≥4 `rot` numbers | `map 'spawn': 'rot' must be an array of 4 numbers` |
+| declared bus whose `bus.json`/`parts.json` is missing or not JSON | `bus 'buses/bus0': bus.json is missing or not a JSON object` |
+| `dims` not an object, `wheels` not a list (entries need ≥3-number `pos`) | `bus '<name>': 'wheels' must be a list` |
+| a parts entry not an object, or its transform malformed | `bus '<name>': parts[<i>] is not an object` |
+| `gameplay.json` not a JSON object, or a value not a number / symbol not a string | `gameplay 'fare' must be a number` |
+
+Two conventions keep old packs loadable:
+
+- **JSON `null` means "absent"**: the reference packer writes `null` where a
+  section has no data (real packs carry `"terrain": null`, `"spawn": null`,
+  `"sky_color": null`). Null-valued keys are treated as missing — never as
+  malformed.
+- **Missing keys are fine** — the documented defaults apply. Only keys that
+  are *present with the wrong shape* (wrong type, truncated arrays,
+  non-numeric values) are rejected.
+
+The full battery of these rejections is
+`game/tests/test_runner.gd::_run_invalid_packs` (21 malformed variants,
+plus the bare-`"buses"`-string and JSON-null compatibility checks), which
+runs in every CI gate.
 
 ## 14. Legacy keys and versioning
 

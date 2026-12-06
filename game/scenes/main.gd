@@ -16,6 +16,14 @@ func _ready() -> void:
         ui.name = "UI"
         add_child(ui)
         Game.toast.connect(ui.show_toast)
+        # a pack that failed to load at boot (--bspack=) fired its toast before
+        # the UI existed — replay it now: a short toast plus the full reason
+        # on the title screen's warning line
+        if Game.boot_error != "":
+                ui.show_toast("Failed to load pack: %s" % Game.boot_error_file)
+                ui.title_screen.show_warning(Game.boot_error)
+                Game.boot_error = ""
+                Game.boot_error_file = ""
         Game.pack_changed.connect(_rebuild_world)
         Game.state_changed.connect(func(_from: int, to: int) -> void:
                 if to == Game.State.MENU and world != null:
@@ -37,13 +45,22 @@ func _ready() -> void:
                                 world.bus.yaw = float(parts[2])
                         Debug.dlog("[demo] bus placed at %s" % at)
         # --ui=SCREEN: bring a specific screen up before --shot captures it
-        # (visual checks / trailers: title | load | settings | pause | drive;
-        # "drive" itself is just --auto-start)
+        # (visual checks / trailers: title | load | load-error | settings |
+        # pause | drive; "drive" itself is just --auto-start)
         var ui_state := _arg_value("--ui=")
         if ui_state != "":
                 match ui_state:
                         "load":
                                 ui.open_load()
+                        "load-error":
+                                # the load screen with a failed attempt in the
+                                # status line: re-try the --bspack= that failed
+                                # at boot (its reason lands in the status label)
+                                ui.open_load()
+                                var bad := _arg_value("--bspack=")
+                                if bad != "":
+                                        ui.load_screen.path_edit.text = bad
+                                        ui.load_screen.attempt_load()
                         "settings":
                                 ui.open_settings("title")
                         "pause":

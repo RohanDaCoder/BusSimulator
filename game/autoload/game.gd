@@ -29,6 +29,11 @@ var cfg: Dictionary = {}
 var args: PackedStringArray = []
 var auto_start := false
 var url_pending := ""
+## A load failure that happened before the UI existed (a --bspack= that
+## fails at boot). main.gd replays it when the UI comes up: a short toast
+## plus the full reason on the title screen's warning line.
+var boot_error := ""
+var boot_error_file := ""
 
 var _http: HTTPRequest
 
@@ -115,16 +120,24 @@ func fmt_money(v: int) -> String:
 # pack loading (local path + URL download)
 # ---------------------------------------------------------------------------
 
-## Load a .bspk from a local path. Returns true on success.
+## Load a .bspk from a local path. Returns true on success. A malformed
+## pack never crashes: the reader rejects it with a player-readable reason
+## (BspkPack.last_load_error) and the load screen stays open for another.
 func load_pack_path(path: String) -> bool:
         Debug.dlog("[pack] loading %s" % path)
         var p := BspkPack.load_from_path(path)
         if p == null:
-                Debug.dlog("[pack] failed to load '%s'" % path)
-                var reason := "Cannot open the file — check the path: %s" % path
-                pack_load_failed.emit(reason)
+                var reason := BspkPack.last_load_error
+                if reason == "":
+                        reason = "unknown error"
+                Debug.dlog("[pack] failed to load '%s': %s" % [path, reason])
+                boot_error = reason
+                boot_error_file = path.get_file()
+                pack_load_failed.emit("Cannot load this pack — %s. Try another .bspk." % reason)
                 toast.emit("Failed to load pack: %s" % path.get_file())
                 return false
+        boot_error = ""
+        boot_error_file = ""
         _apply_pack(p)
         Debug.dlog("[pack] loaded '%s' (bus: %s)" % [p.manifest.get("name", "?"), p.bus_name()])
         return true
