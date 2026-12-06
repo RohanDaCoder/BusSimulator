@@ -1,0 +1,65 @@
+name: pages
+
+# gh-pages is no longer a web player — it only hosts sample.bspk (for the
+# in-game --url= loader) and a landing page pointing at the releases.
+# The Bevy/wasm web target was dropped with the Godot rewrite (AGENTS.md §6).
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+      - name: Regenerate the landing page (sample.bspk is kept as-is)
+        run: |
+          cat > index.html <<'HTML'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Bus Simulator Indonesia — Engine (Godot)</title>
+          <style>
+            body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.55; }
+            code { background: #eee; padding: .1rem .35rem; border-radius: 4px; }
+            a { color: #0a58ca; }
+          </style>
+          </head>
+          <body>
+          <h1>Bus Simulator Indonesia — Engine</h1>
+          <p>A clean-room, reimplementation-style engine for Bus Simulator
+          Indonesia 4.7.1, now on <strong>Godot 4.7.2, desktop-first</strong>
+          (the web player is retired — threaded wasm needs COOP/COEP headers
+          a static host does not give).</p>
+          <ul>
+            <li><a href="sample.bspk">sample.bspk</a> — the maintainer's
+            converted Jakarta pack, loadable in-game via
+            <code>--url=https://rohandacoder.github.io/BusSimulator/sample.bspk</code></li>
+            <li><a href="https://github.com/RohanDaCoder/BusSimulator/releases">Releases</a> —
+            Linux + Windows builds (tags publish them automatically)</li>
+            <li><a href="https://github.com/RohanDaCoder/BusSimulator">Source &amp; docs</a> —
+            build your own pack from your own XAPK with
+            <code>tools/bussid_pack.py</code> (the engine ships no content)</li>
+          </ul>
+          </body>
+          </html>
+          HTML
+      - name: Commit as github-actions[bot] (never the old 'ci' ghost identity)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html
+          if git diff --cached --quiet; then
+            echo "landing page unchanged"
+          else
+            git commit -m "pages: landing page for the Godot desktop edition (${GITHUB_REF_NAME:-manual})"
+            git push
+          fi

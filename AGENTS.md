@@ -1,0 +1,162 @@
+# AGENTS.md — rules for AI coding agents working on this repo
+
+The game is **Godot 4.7.2 (stable), GDScript, desktop-first** (Linux +
+Windows). The previous Bevy/wasm web engine was removed — see "The web
+decision" below. Everything below is enforceable from the CLI; the editor
+GUI is never needed and never to be opened by an agent.
+
+## 1. The CLI is the only interface (always)
+
+Every workflow below is a shell command. Godot 4.7.2 stable is pinned:
+
+```sh
+GODOT=Godot_v4.7.2-stable_linux.x86_64   # download once:
+# https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+```
+
+**After any script change, run the checks in this order:**
+
+```sh
+# 1. import (MANDATORY first on a fresh clone or after adding files:
+#    without it there is no .godot/global_script_class_cache.cfg and
+#    NOTHING that references a class_name can even parse)
+$GODOT --headless --path game --import
+
+# 2. full test suite (66 checks: parse-every-script, BMSH/RoadNetwork
+#    units, synthetic-pack pipeline, app boot, drive smoke; exit code is
+#    meaningful — quit(1) on any failure)
+$GODOT --headless --path game res://tests/test_scene.tscn
+
+# 3. with a real pack (not committed — see zero content):
+$GODOT --headless --path game res://tests/test_scene.tscn -- --bspack=/path/to/pack.bspk
+
+# 4. grep for the def trap before committing (see pitfalls):
+grep -rn '^[[:space:]]*def ' game/   # MUST be empty
+```
+
+**Run the game:** `--bspack=` loads a pack; `--auto-start` enters DRIVE;
+`--demo` self-drives (trailers/screenshots); `--debug` verbose dlog.
+
+**Visual check (CLI, no editor):** the game saves its own screenshots.
+
+```sh
+Xvfb :99 -screen 0 1280x720x24 &
+DISPLAY=:99 $GODOT --path game --rendering-method gl_compatibility \
+    --rendering-driver opengl3 -- --bspack=pack.bspk --auto-start --demo \
+    --at=160,-697,1.5708 --debug --shot=/tmp/shot.png
+```
+
+`--rendering-method gl_compatibility` is only for software GL (Xvfb/CI has
+no Vulkan); the project itself is Forward+.
+
+**Export (release):** templates at
+`~/.local/share/godot/export_templates/4.7.2.stable/`, then
+`$GODOT --headless --path game --export-release "Linux" builds/…`.
+
+## 2. Zero content (reVC model) — unchanged from the old engine
+
+The engine ships **no bus, no map, no sound, no gameplay numbers**.
+Everything comes from a `.bspk` pack the PLAYER builds from THEIR OWN
+XAPK: `tools/bussid_pack.py` (≥ 0.4, format 2). `*.bspk` is never
+committed; CI never needs one (the test scene writes a synthetic STORED
+zip itself and drives the whole pipeline with it). The hosted
+`sample.bspk` lives on gh-pages for `--url=` and manual testing.
+
+## 3. Architecture (invariants carried over from the old engine)
+
+The bugs these rules fixed once already — they stay fixed:
+
+- **Traffic lives in WORLD space.** `traffic_manager.gd` sits at the world
+  origin; car positions are world positions. Never parent cars to the
+  camera or the bus (that was the "traffic glued to camera" bug).
+- **The camera is its own root child**, never a bus child (it would
+  inherit every bump and fight the chase smoothing). Updated after the
+  bus moves, once per frame: Drive → Traffic → Collisions → Stops →
+  Camera → audio/stats (`world.gd::_physics_process` — keep the order).
+- **Run state lives on the bus node** (`speed, steer, yaw, fuel, money,
+  passengers, dwell…` — BusState parity). Services (config, state
+  machine, pack) live on autoloads. This split is deliberate: the bus is
+  the future `MultiplayerSynchronizer` target.
+- **Coordinates: Unity is left-handed, the engine right-handed.** The
+  packer exports meshes with X negated and winding reversed for Bevy
+  (CCW); Godot renders CW fronts, so `parse_bmsh` flips the winding one
+  more time. `BspkPack.to_transform` mirrors X and conjugates the
+  quaternion. Never hand-mirror in gameplay code — always go through
+  these two functions.
+- **The bus model's nose is local +Z**; forward = `(sin(yaw), 0,
+  cos(yaw))`; the rotation is rebuilt from `yaw` every frame.
+- **Traffic is deterministic.** `RoadNetwork._rand` is a line-for-line
+  port of the Rust TRAFFIC_RNG (golden-ratio LCG; the constants exceed
+  i64 max so they are written as two's-complement negatives). Never
+  `randi()` anything gameplay-visible — multiplayer peers must simulate
+  identical traffic streams.
+- **GDScript Dictionaries cannot be null.** `sample()/respawn()` return
+  `{}`; callers test `is_empty()`.
+
+## 4. GDScript pitfalls found the hard way (4.7.2)
+
+- **`def` is Python.** GDScript methods are `func`. LLM-generated code
+  keeps writing `def` — that is why the parse check + grep exist. 38
+  instances shipped once; do not repeat it.
+- **Never call a stateful getter twice inside one argument list.** The
+  compiler treats identical subexpressions as one (CSE) —
+  `Vector3(buf.get_float(), buf.get_float(), buf.get_float())` yields
+  `(f1, f1, f2)` and silently corrupts mesh data. Read into locals
+  first. The same applies to anything with side effects.
+- **`StreamPeerBuffer` traps:** the byte buffer property is `data_array`
+  (`data` is read-only), and `seek()` corrupts subsequent `get_float()`
+  reads on 4.7.2 (reads return scrambled floats while `get_u32` stays
+  correct). Prefer stateless `PackedByteArray.decode_*()` at explicit
+  offsets when you can.
+- **PackedArrays are copy-on-write.** `(dict[key] as
+  PackedInt32Array).append(i)` mutates a copy and the append is lost.
+  Read → append → write back (`road_network.gd::from_markers`).
+- **Strict typing:** the project errors on untyped inference. Type
+  `var x := dict.get(...)` chains carefully; JSON gives Variant — guard
+  `typeof(...) == TYPE_DICTIONARY` before assigning to a typed
+  Dictionary (packs write `"terrain": null` for missing sections).
+- **`--script` mode parses before autoloads and the global class cache
+  exist** — a `--script` file cannot reference `Game`/`Debug` or
+  `class_name`s. That is why the test suite is a SCENE
+  (`res://tests/test_scene.tscn`), not a MainLoop script.
+- **Godot's pack loader accepts only `.pck`/`.zip` paths.** `BspkPack`
+  stages every `.bspk` to `user://_loaded_pack.zip` before
+  `load_resource_pack` — keep that indirection.
+- **Fixed 60 Hz physics:** constants tuned for the old engine's
+  variable ~30 Hz frame steps can misbehave (the bus deadzone 0.08 ate
+  the 60 Hz accel step 3.8/60 = 0.063 and the bus could never move).
+  Re-check any dt-multiplied thresholds.
+
+## 5. Multiplayer roadmap (explicitly deferred)
+
+`Net` autoload is the skeleton: ENet host/join from the CLI
+(`--host` / `--join <addr>`, port 24565), connection signals printed for
+the two-instance headless smoke test. Gameplay replication is
+INTENTIONALLY not wired yet — finish single-player stability first.
+When wiring it (follow `.agents/skills/godot-multiplayer/`):
+
+1. `MultiplayerSpawner` for the World + traffic cars, host-authoritative
+   traffic (the sim is deterministic — replicate seeds/ownership, not
+   transforms).
+2. `MultiplayerSynchronizer` on the bus node (it already owns all run
+   state; passengers/money are host-side gameplay, speed/steer/yaw sync
+   client→host or host→clients per the skill's authority patterns).
+3. `Game` autoload stays services-only (never per-run state).
+
+## 6. The web decision (dropped — do not rebuild it)
+
+The Bevy→wasm web build was removed with the Bevy engine it served.
+Reasons: a threaded wasm build needs COOP/COEP on the static host, which
+GitHub Pages does not support reliably (and non-threaded builds break
+the pack-loading worker), plus wasm audio latency. Desktop-first now:
+Linux + Windows export presets. gh-pages keeps only `sample.bspk`
+hosting (+ a landing page pointing at releases) so `--url=` and manual
+download still work — do not redeploy a web player there.
+
+## 7. Skills library
+
+Before touching Godot code, read the matching skill in
+`.agents/skills/` (start at the router): `godot-gdscript`,
+`godot-3d-gamedev`, `godot-physics`, `godot-camera`, `godot-export`,
+`godot-gdscript-headless-testing`, `godot-multiplayer`. Their pitfalls
+lists are the reason half of section 4 exists.
