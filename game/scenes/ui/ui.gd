@@ -25,17 +25,19 @@ const LoadScreen := preload("res://scenes/ui/screens/load_screen.gd")
 const SettingsScreen := preload("res://scenes/ui/screens/settings_screen.gd")
 const PauseMenu := preload("res://scenes/ui/screens/pause_menu.gd")
 const DriveHud := preload("res://scenes/ui/screens/drive_hud.gd")
+const UpdateScreen := preload("res://scenes/ui/screens/update_screen.gd")
 
 var title_screen: Control
 var load_screen: Control
 var settings_screen: Control
 var pause_menu: Control
 var drive_hud: Control
+var update_screen: Control
 
 var toast_label: Label
 var debug_label: Label
 
-## which overlay board is up ("" | "load" | "settings")
+## which overlay board is up ("" | "load" | "settings" | "update")
 var _overlay := ""
 ## where SETTINGS returns to ("title" | "pause")
 var _settings_from := "title"
@@ -63,6 +65,7 @@ func _ready() -> void:
         settings_screen = _screen(SettingsScreen, "SettingsScreen", root)
         pause_menu = _screen(PauseMenu, "PauseMenu", root)
         drive_hud = _screen(DriveHud, "DriveHud", root)
+        update_screen = _screen(UpdateScreen, "UpdateScreen", root)
 
         _build_toast(root)
         _build_debug(root)
@@ -78,9 +81,15 @@ func _ready() -> void:
         pause_menu.settings_requested.connect(func() -> void: open_settings("pause"))
         pause_menu.main_menu_requested.connect(_to_main_menu)
         pause_menu.quit_requested.connect(_quit)
+        update_screen.closed.connect(close_update)
 
         Game.state_changed.connect(_on_state_changed)
         Game.pack_changed.connect(_on_pack_changed)
+        # the launch check answers whenever the manifest arrives: open the
+        # board on it, and surface a background install failure the player
+        # closed the board over as a toast
+        Updater.update_available.connect(_on_update_available)
+        Updater.install_failed.connect(_on_update_failed)
 
         _refresh_visibility()
         if Game.state == Game.State.MENU:
@@ -161,6 +170,38 @@ func close_settings() -> void:
 
 
 # ---------------------------------------------------------------------------
+# update (the launch check's board - see the Updater autoload)
+# ---------------------------------------------------------------------------
+
+func open_update(info: Dictionary) -> void:
+        _overlay = "update"
+        _refresh_visibility()
+        update_screen.opened(info)
+
+
+func close_update() -> void:
+        if _overlay == "update":
+                _overlay = ""
+                _refresh_visibility()
+
+
+## The launch check found a newer, non-snoozed version. It answers while
+## the player may already be driving or inside another board - never steal
+## the screen then; the next launch asks again.
+func _on_update_available(info: Dictionary) -> void:
+        if _overlay == "" and Game.state == Game.State.MENU:
+                open_update(info)
+
+
+## An install that failed with its board already closed (the player chose
+## to keep playing) still needs to be heard - the board itself shows the
+## reason whenever it is visible.
+func _on_update_failed(reason: String) -> void:
+        if not update_screen.visible:
+                show_toast("Update failed - %s" % reason)
+
+
+# ---------------------------------------------------------------------------
 # pause (DRIVE only - the world freezes via SceneTree.paused)
 # ---------------------------------------------------------------------------
 
@@ -209,6 +250,8 @@ func _unhandled_input(event: InputEvent) -> void:
                 close_settings()
         elif _overlay == "load":
                 close_load()
+        elif _overlay == "update":
+                close_update()
         elif get_tree().paused:
                 close_pause()
         elif Game.state == Game.State.DRIVE:
@@ -252,6 +295,7 @@ func _refresh_visibility() -> void:
         title_screen.visible = menu_up and _overlay == ""
         load_screen.visible = _overlay == "load"
         settings_screen.visible = _overlay == "settings"
+        update_screen.visible = _overlay == "update"
         # an overlay board replaces the pause board it was opened from
         # (close_settings returns to it - see _settings_from)
         pause_menu.visible = get_tree().paused and _overlay == ""
@@ -259,7 +303,8 @@ func _refresh_visibility() -> void:
         # a hidden screen must not keep keyboard focus (Enter would click a
         # button nobody can see)
         if not title_screen.visible and not load_screen.visible \
-                        and not settings_screen.visible and not pause_menu.visible:
+                        and not settings_screen.visible and not pause_menu.visible \
+                        and not update_screen.visible:
                 var fo := get_viewport().gui_get_focus_owner()
                 if fo != null:
                         fo.release_focus()

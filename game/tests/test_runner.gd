@@ -30,6 +30,7 @@ const ALWAYS: Array = [
 	preload("res://tests/test_camera_collision.gd"),
 	preload("res://tests/test_collision_model.gd"),
 	preload("res://tests/test_invalid_packs.gd"),
+	preload("res://tests/test_updater.gd"),
 ]
 const WITHOUT_PACK: Array = [
 	# UI flow first (screens, focus, auto-close of the load screen),

@@ -28,6 +28,10 @@ func _ready() -> void:
         Game.state_changed.connect(func(_from: int, to: int) -> void:
                 if to == Game.State.MENU and world != null:
                         world.set_menu_camera())
+        # the launch update check (Updater decides where it may run at all -
+        # editor/headless never check; the answer opens the update board
+        # whenever it arrives)
+        Updater.check()
         _rebuild_world()
         if Game.auto_start and Game.can_drive():
                 Game.set_state(Game.State.DRIVE)
@@ -46,7 +50,7 @@ func _ready() -> void:
                         Debug.dlog("[demo] bus placed at %s" % at)
         # --ui=SCREEN: bring a specific screen up before --shot captures it
         # (visual checks / trailers: title | load | load-error | settings |
-        # pause | drive; "drive" itself is just --auto-start)
+        # pause | update | drive; "drive" itself is just --auto-start)
         var ui_state := Game.arg_value("--ui=")
         if ui_state != "":
                 match ui_state:
@@ -67,6 +71,11 @@ func _ready() -> void:
                                 if Game.can_drive():
                                         Game.set_state(Game.State.DRIVE)
                                         ui.open_pause()
+                        "update":
+                                # the update board with a synthetic manifest
+                                # (visual checks - the real payload comes from
+                                # Updater.check() at launch)
+                                ui.open_update(_demo_update_info())
         # --shot=PATH: render a moment, save the viewport, quit (visual checks /
         # trailers — see AGENTS.md; needs a rendering window, not --headless)
         var shot_path := Game.arg_value("--shot=")
@@ -126,6 +135,23 @@ func _unhandled_input(event: InputEvent) -> void:
                 world.play_horn()
         elif event.is_action_pressed("mute"):
                 Game.toggle_mute()
+
+
+# ---------------------------------------------------------------------------
+# --demo_update_info support (the --ui=update visual check)
+# ---------------------------------------------------------------------------
+
+## A plausible manifest payload for the --ui=update visual check - offline
+## and deterministic (the real one is fetched by Updater.check()).
+func _demo_update_info() -> Dictionary:
+        return {
+                "version": "1.0.0",
+                "url": "",
+                "sha256": "",
+                "size": 38_400_000,
+                "notes_url": "https://github.com/RohanDaCoder/BusSimulator/releases",
+                "delay_hours": 24,
+        }
 
 
 # ---------------------------------------------------------------------------
