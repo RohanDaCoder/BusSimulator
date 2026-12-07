@@ -293,7 +293,7 @@ pitch scaled to the bus speed. Both are optional.
 Source worlds are typically **left-handed** (Unity: +Y up, +Z forward); the
 engine is **right-handed** (Godot: +Y up, −Z forward, but the port keeps
 the old engine's +Z-forward bus convention). The pack stores everything in
-**source-world space**, and the engine applies exactly two conversions —
+**source-world space**, and the engine applies exactly three conversions —
 never mirror anything yourself in gameplay code:
 
 1. **Meshes** (`parse_bmsh` reads): positions stored with **X negated**
@@ -302,6 +302,10 @@ never mirror anything yourself in gameplay code:
 2. **Transforms** (`BspkPack.to_transform`): `pos' = (−x, y, z)`,
    quaternion `(qx, −qy, −qz, qw)` (i.e. mirroring the X axis), scale
    applied to the basis, in that order.
+3. **UVs** (`Bmsh.parse`): stored in Unity's bottom-left origin (V up);
+   the engine samples from the top-left (V down), so the parser flips V
+   (`v' = 1 − v`). Together with the builder's X image pre-mirror, both
+   texture axes come out correct.
 
 The bus model's nose is local **+Z**; forward is `(sin(yaw), 0, cos(yaw))`,
 rebuilt from `yaw` every frame. The bus's `spawn.rot` is reduced to yaw

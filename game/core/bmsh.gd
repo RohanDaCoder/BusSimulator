@@ -13,9 +13,12 @@ extends RefCounted
 ## Coordinates: Unity is left-handed, the engine right-handed. The packer
 ## exports meshes with X negated and winding reversed for Bevy (CCW front
 ## faces), and Godot renders clockwise front faces — so parse() flips the
-## winding once more. Pack world and engine world stay in exact 1:1
-## correspondence (the transform half of that convention is
-## BspkPack.to_transform; never hand-mirror in gameplay code — always go
+## winding once more. UVs follow the same two-source convention: the pack
+## stores Unity's bottom-left origin with V up, the engine samples from
+## the top-left with V down, so parse() flips V (v' = 1 - v) — the vertical
+## half of the packer's X image pre-mirror. Pack world and engine world
+## stay in exact 1:1 correspondence (the transform half of that convention
+## is BspkPack.to_transform; never hand-mirror in gameplay code — always go
 ## through these two functions, see AGENTS.md §3).
 
 const BMSH_MAGIC := 0x48534D42  # "BMSH" as little-endian u32
@@ -70,7 +73,11 @@ static func parse(bytes: PackedByteArray) -> ArrayMesh:
 		for i in vertex_count:
 			var uu := buf.get_float()
 			var uvv := buf.get_float()
-			uvs[i] = Vector2(uu, uvv)
+			# Unity's UV origin is bottom-left (V up); the engine's
+			# is top-left (V down) — flip V here, once, for every
+			# consumer (bus, map, traffic). The X half of this
+			# convention is the packer's image pre-mirror.
+			uvs[i] = Vector2(uu, 1.0 - uvv)
 	var indices := PackedInt32Array()
 	indices.resize(index_count)
 	for i in index_count:
@@ -89,13 +96,19 @@ static func parse(bytes: PackedByteArray) -> ArrayMesh:
 		arrays[Mesh.ARRAY_INDEX] = _flip_winding(indices)
 	else:
 		# no normals: expand to per-face vertices and shade flat
-		# (Bevy: duplicate_vertices + compute_flat_normals)
+		# (Bevy: duplicate_vertices + compute_flat_normals). UVs ride
+		# along through the same expansion (b/c swapped exactly like
+		# the positions — dropping them here once left every
+		# normals-less part a single-texel smear).
 		var flat_pos := PackedVector3Array()
 		var flat_nrm := PackedVector3Array()
 		var flat_idx := PackedInt32Array()
+		var flat_uvs := PackedVector2Array()
 		flat_pos.resize(index_count)
 		flat_nrm.resize(index_count)
 		flat_idx.resize(index_count)
+		if flags & 2:
+			flat_uvs.resize(index_count)
 		for t in index_count / 3:
 			var a := indices[t * 3]
 			var b := indices[t * 3 + 1]
@@ -107,12 +120,18 @@ static func parse(bytes: PackedByteArray) -> ArrayMesh:
 			flat_pos[t * 3] = pa
 			flat_pos[t * 3 + 1] = pb
 			flat_pos[t * 3 + 2] = pc
+			if flags & 2:
+				flat_uvs[t * 3] = uvs[a]
+				flat_uvs[t * 3 + 1] = uvs[c]
+				flat_uvs[t * 3 + 2] = uvs[b]
 			for k in 3:
 				flat_nrm[t * 3 + k] = n
 				flat_idx[t * 3 + k] = t * 3 + k
 		arrays[Mesh.ARRAY_VERTEX] = flat_pos
 		arrays[Mesh.ARRAY_NORMAL] = flat_nrm
 		arrays[Mesh.ARRAY_INDEX] = flat_idx
+		if flags & 2:
+			arrays[Mesh.ARRAY_TEX_UV] = flat_uvs
 
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)

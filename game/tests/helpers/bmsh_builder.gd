@@ -6,7 +6,9 @@ extends RefCounted
 
 
 ## Builds a "BMSH" v1 buffer. `flags`: 1 = zeroed normals, 2 = zeroed uvs.
-static func build(flags: int, verts: Array, indices: Array) -> PackedByteArray:
+## `uvs` (optional, one Vector2 per vertex) overrides the zeroed default so
+## tests can assert on real UV values through the parse.
+static func build(flags: int, verts: Array, indices: Array, uvs: Array = []) -> PackedByteArray:
 	var buf := StreamPeerBuffer.new()
 	buf.put_u32(0x48534D42)  # "BMSH"
 	buf.put_u32(1)
@@ -23,9 +25,13 @@ static func build(flags: int, verts: Array, indices: Array) -> PackedByteArray:
 			buf.put_float(1.0)
 			buf.put_float(0.0)
 	if flags & 2:
-		for v in verts.size():
-			buf.put_float(0.0)
-			buf.put_float(0.0)
+		for i in verts.size():
+			if i < uvs.size():
+				buf.put_float(float(uvs[i].x))
+				buf.put_float(float(uvs[i].y))
+			else:
+				buf.put_float(0.0)
+				buf.put_float(0.0)
 	for i in indices:
 		buf.put_u32(i)
 	return buf.data_array
