@@ -1,6 +1,6 @@
 # .bspk Resource Pack Specification — format 2
 
-**Status:** implemented (reader: `game/core/bspk_reader.gd` + `game/scenes/world/world.gd`,
+**Status:** implemented (reader: `game/core/bspk_pack.gd (BspkPack container, BspkValidate shapes, Bmsh codec)` + `game/scenes/world/world.gd`,
 reference builder: `tools/bussid_pack.py` ≥ 0.6)
 **Engine:** Bus Simulator (Godot 4.7.2, desktop-first)
 

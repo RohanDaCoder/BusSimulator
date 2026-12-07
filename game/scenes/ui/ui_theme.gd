@@ -85,6 +85,52 @@ static func _bed(bg: Color, left: float, top: float, right: float, bottom: float
         return sb
 
 
+## Declare a Label type variation: type + font + size + color (+ optional
+## line spacing). Passing no color leaves the font to the call site
+## (StatusLine colors itself per state). Every variation in the game is
+## declared through this — one line each, nothing to drift out of sync.
+static func _label_variation(t: Theme, variation: String, font: FontFile, size: int,
+                color = null, line_spacing := -1) -> void:
+        t.set_type_variation(variation, "Label")
+        if font != null:
+                t.set_font("font", variation, font)
+        t.set_font_size("font_size", variation, size)
+        if color != null:
+                t.set_color("font_color", variation, color)
+        if line_spacing >= 0:
+                t.set_constant("line_spacing", variation, line_spacing)
+
+
+## The four Button face styleboxes at once (normal outline / hover fill /
+## pressed fill / disabled outline), one padding set — the livery button and
+## the plain button differ only in their margins.
+static func _button_faces(t: Theme, kind: String, left: float, top: float,
+                right: float, bottom: float) -> void:
+        t.set_stylebox("normal", kind, _bed(Color.TRANSPARENT, left, top, right, bottom, 2, NAVY, 2))
+        t.set_stylebox("hover", kind, _bed(NAVY, left, top, right, bottom, 2))
+        t.set_stylebox("pressed", kind, _bed(NAVY_D, left, top, right, bottom, 2))
+        t.set_stylebox("disabled", kind, _bed(Color.TRANSPARENT, left, top, right, bottom, 2, STEEL, 2))
+
+
+## A 1 px hairline separator stylebox in `color`.
+static func _hline(color: Color) -> StyleBoxLine:
+        var line := StyleBoxLine.new()
+        line.color = color
+        line.grow_begin = 0.0
+        line.grow_end = 0.0
+        line.thickness = 1.0
+        return line
+
+
+## A 3 px slider bar in `bg` (track fill / grabber area).
+static func _slider_bar(bg: Color) -> StyleBoxFlat:
+        var bar := StyleBoxFlat.new()
+        bar.bg_color = bg
+        bar.content_margin_top = 3.0
+        bar.content_margin_bottom = 3.0
+        return bar
+
+
 static func _build() -> Theme:
         var t := Theme.new()
         var f_body := _font(FONT_PATHS[0])
@@ -104,160 +150,65 @@ static func _build() -> Theme:
 
         # ---- Label type variations -------------------------------------------
         # Board title - the big route name on the bus front.
-        t.set_type_variation("BoardTitle", "Label")
-        if f_board != null:
-                t.set_font("font", "BoardTitle", f_board)
-        t.set_font_size("font_size", "BoardTitle", 42)
-        t.set_color("font_color", "BoardTitle", NAVY)
+        _label_variation(t, "BoardTitle", f_board, 42, NAVY)
 
         # Overlay panel title (LOAD CONTENT / SETTINGS / PAUSED boards).
-        t.set_type_variation("PanelTitle", "Label")
-        if f_board != null:
-                t.set_font("font", "PanelTitle", f_board)
-        t.set_font_size("font_size", "PanelTitle", 28)
-        t.set_color("font_color", "PanelTitle", NAVY)
+        _label_variation(t, "PanelTitle", f_board, 28, NAVY)
 
         # LED strip - the roll sign: amber on the sign bed, tracked out.
-        t.set_type_variation("LedStrip", "Label")
-        if f_led != null:
-                t.set_font("font", "LedStrip", f_led)
-        t.set_font_size("font_size", "LedStrip", 15)
-        t.set_color("font_color", "LedStrip", AMBER)
+        _label_variation(t, "LedStrip", f_led, 15, AMBER)
         t.set_stylebox("normal", "LedStrip", _bed(RUBBER, 14.0, 7.0, 14.0, 7.0))
 
-        # Body copy on the light board.
-        t.set_type_variation("Body", "Label")
-        if f_body != null:
-                t.set_font("font", "Body", f_body)
-        t.set_font_size("font_size", "Body", 14)
-        t.set_color("font_color", "Body", NAVY)
-        t.set_constant("line_spacing", "Body", 3)
-
-        # Dim secondary copy on the light board.
-        t.set_type_variation("BodyDim", "Label")
-        if f_body != null:
-                t.set_font("font", "BodyDim", f_body)
-        t.set_font_size("font_size", "BodyDim", 12)
-        t.set_color("font_color", "BodyDim", STEEL_D)
-        t.set_constant("line_spacing", "BodyDim", 2)
+        # Body copy on the light board (+ its dim secondary cut).
+        _label_variation(t, "Body", f_body, 14, NAVY, 3)
+        _label_variation(t, "BodyDim", f_body, 12, STEEL_D, 2)
 
         # Section caption inside an overlay board (LOAD FROM FILE, RECENT...).
-        t.set_type_variation("SectionLabel", "Label")
-        if f_med != null:
-                t.set_font("font", "SectionLabel", f_med)
-        t.set_font_size("font_size", "SectionLabel", 12)
-        t.set_color("font_color", "SectionLabel", STEEL_D)
+        _label_variation(t, "SectionLabel", f_med, 12, STEEL_D)
 
         # Manifest rows: label left, value right (the screens set the alignment).
-        t.set_type_variation("ManifestLabel", "Label")
-        if f_med != null:
-                t.set_font("font", "ManifestLabel", f_med)
-        t.set_font_size("font_size", "ManifestLabel", 13)
-        t.set_color("font_color", "ManifestLabel", STEEL_D)
-
-        t.set_type_variation("ManifestValue", "Label")
-        if f_semi != null:
-                t.set_font("font", "ManifestValue", f_semi)
-        t.set_font_size("font_size", "ManifestValue", 16)
-        t.set_color("font_color", "ManifestValue", NAVY)
+        _label_variation(t, "ManifestLabel", f_med, 13, STEEL_D)
+        _label_variation(t, "ManifestValue", f_semi, 16, NAVY)
 
         # Warning line under the manifest (pack problems) and status errors.
-        t.set_type_variation("WarnLine", "Label")
-        if f_med != null:
-                t.set_font("font", "WarnLine", f_med)
-        t.set_font_size("font_size", "WarnLine", 13)
-        t.set_color("font_color", "WarnLine", CRIMSON)
+        _label_variation(t, "WarnLine", f_med, 13, CRIMSON)
 
         # Status line in overlays: set per-instance info/error color at the
         # call site (steel info / crimson error / amber progress).
-        t.set_type_variation("StatusLine", "Label")
-        if f_med != null:
-                t.set_font("font", "StatusLine", f_med)
-        t.set_font_size("font_size", "StatusLine", 13)
+        _label_variation(t, "StatusLine", f_med, 13)
 
         # Drive HUD: next-stop name + distance inside the top sign.
-        t.set_type_variation("StopName", "Label")
-        if f_med != null:
-                t.set_font("font", "StopName", f_med)
-        t.set_font_size("font_size", "StopName", 19)
-        t.set_color("font_color", "StopName", IVORY)
-
-        t.set_type_variation("StopDist", "Label")
-        if f_semi != null:
-                t.set_font("font", "StopDist", f_semi)
-        t.set_font_size("font_size", "StopDist", 17)
-        t.set_color("font_color", "StopDist", AMBER)
-
-        t.set_type_variation("SignCaption", "Label")
-        if f_led != null:
-                t.set_font("font", "SignCaption", f_led)
-        t.set_font_size("font_size", "SignCaption", 12)
-        t.set_color("font_color", "SignCaption", STEEL)
+        _label_variation(t, "StopName", f_med, 19, IVORY)
+        _label_variation(t, "StopDist", f_semi, 17, AMBER)
+        _label_variation(t, "SignCaption", f_led, 12, STEEL)
 
         # Instrument cluster: the big speed readout + quiet stat rows.
-        t.set_type_variation("ReadoutBig", "Label")
-        if f_semi != null:
-                t.set_font("font", "ReadoutBig", f_semi)
-        t.set_font_size("font_size", "ReadoutBig", 56)
-        t.set_color("font_color", "ReadoutBig", IVORY)
-
-        t.set_type_variation("ReadoutUnit", "Label")
-        if f_body != null:
-                t.set_font("font", "ReadoutUnit", f_body)
-        t.set_font_size("font_size", "ReadoutUnit", 12)
-        t.set_color("font_color", "ReadoutUnit", STEEL)
-
-        t.set_type_variation("StatLabel", "Label")
-        if f_body != null:
-                t.set_font("font", "StatLabel", f_body)
-        t.set_font_size("font_size", "StatLabel", 12)
-        t.set_color("font_color", "StatLabel", STEEL)
-
-        t.set_type_variation("StatValue", "Label")
-        if f_semi != null:
-                t.set_font("font", "StatValue", f_semi)
-        t.set_font_size("font_size", "StatValue", 16)
-        t.set_color("font_color", "StatValue", IVORY)
+        _label_variation(t, "ReadoutBig", f_semi, 56, IVORY)
+        _label_variation(t, "ReadoutUnit", f_body, 12, STEEL)
+        _label_variation(t, "StatLabel", f_body, 12, STEEL)
+        _label_variation(t, "StatValue", f_semi, 16, IVORY)
 
         # Cash readout, top right.
-        t.set_type_variation("CashLabel", "Label")
-        if f_semi != null:
-                t.set_font("font", "CashLabel", f_semi)
-        t.set_font_size("font_size", "CashLabel", 20)
-        t.set_color("font_color", "CashLabel", IVORY)
+        _label_variation(t, "CashLabel", f_semi, 20, IVORY)
         t.set_stylebox("normal", "CashLabel", _bed(RUBBER, 14.0, 8.0, 14.0, 8.0))
 
         # Toast strip, bottom center - event readout in sign amber.
-        t.set_type_variation("ToastLine", "Label")
-        if f_led != null:
-                t.set_font("font", "ToastLine", f_led)
-        t.set_font_size("font_size", "ToastLine", 15)
-        t.set_color("font_color", "ToastLine", AMBER)
+        _label_variation(t, "ToastLine", f_led, 15, AMBER)
         t.set_stylebox("normal", "ToastLine", _bed(RUBBER, 16.0, 8.0, 16.0, 8.0))
 
         # F3 debug overlay - a dev tool: deliberately plain.
-        t.set_type_variation("DebugText", "Label")
-        if f_cond != null:
-                t.set_font("font", "DebugText", f_cond)
-        t.set_font_size("font_size", "DebugText", 12)
-        t.set_color("font_color", "DebugText", IVORY)
+        _label_variation(t, "DebugText", f_cond, 12, IVORY)
         t.set_stylebox("normal", "DebugText", _bed(Color(RUBBER, 0.86), 10.0, 8.0, 10.0, 8.0))
 
         # Controls legend, board bottom + drive-HUD hint.
-        t.set_type_variation("Legend", "Label")
-        if f_body != null:
-                t.set_font("font", "Legend", f_body)
-        t.set_font_size("font_size", "Legend", 12)
-        t.set_color("font_color", "Legend", STEEL_D)
+        _label_variation(t, "Legend", f_body, 12, STEEL_D)
 
         # ---- the boards (PanelContainer) --------------------------------------
-        var board := _bed(IVORY, 30.0, 26.0, 26.0, 30.0, 2, NAVY, 2)
-        t.set_stylebox("panel", "PanelContainer", board)
+        t.set_stylebox("panel", "PanelContainer", _bed(IVORY, 30.0, 26.0, 26.0, 30.0, 2, NAVY, 2))
 
         # Sign panel - the rubber bed the drive-HUD labels sit on.
-        var sign := _bed(RUBBER, 16.0, 12.0, 16.0, 12.0)
-        t.set_stylebox("panel", "SignPanel", sign)
         t.set_type_variation("SignPanel", "PanelContainer")
+        t.set_stylebox("panel", "SignPanel", _bed(RUBBER, 16.0, 12.0, 16.0, 12.0))
 
         # ---- buttons: outline livery style ------------------------------------
         var btn_font := f_med if f_med != null else null
@@ -270,14 +221,7 @@ static func _build() -> Theme:
         t.set_color("font_focus_color", "Button", NAVY)
         t.set_color("font_hover_pressed_color", "Button", IVORY)
         t.set_color("font_disabled_color", "Button", STEEL)
-        var b_normal := _bed(Color.TRANSPARENT, 10.0, 7.0, 10.0, 7.0, 2, NAVY, 2)
-        t.set_stylebox("normal", "Button", b_normal)
-        var b_hover := _bed(NAVY, 10.0, 7.0, 10.0, 7.0, 2)
-        t.set_stylebox("hover", "Button", b_hover)
-        var b_press := _bed(NAVY_D, 10.0, 7.0, 10.0, 7.0, 2)
-        t.set_stylebox("pressed", "Button", b_press)
-        var b_dis := _bed(Color.TRANSPARENT, 10.0, 7.0, 10.0, 7.0, 2, STEEL, 2)
-        t.set_stylebox("disabled", "Button", b_dis)
+        _button_faces(t, "Button", 10.0, 7.0, 10.0, 7.0)
         var b_focus := StyleBoxFlat.new()
         b_focus.bg_color = Color.TRANSPARENT
         b_focus.set_corner_radius_all(3)
@@ -291,14 +235,7 @@ static func _build() -> Theme:
         if f_semi != null:
                 t.set_font("font", "LiveryButton", f_semi)
         t.set_font_size("font_size", "LiveryButton", 18)
-        var m_normal := _bed(Color.TRANSPARENT, 14.0, 9.0, 14.0, 9.0, 2, NAVY, 2)
-        t.set_stylebox("normal", "LiveryButton", m_normal)
-        var m_hover := _bed(NAVY, 14.0, 9.0, 14.0, 9.0, 2)
-        t.set_stylebox("hover", "LiveryButton", m_hover)
-        var m_press := _bed(NAVY_D, 14.0, 9.0, 14.0, 9.0, 2)
-        t.set_stylebox("pressed", "LiveryButton", m_press)
-        var m_dis := _bed(Color.TRANSPARENT, 14.0, 9.0, 14.0, 9.0, 2, STEEL, 2)
-        t.set_stylebox("disabled", "LiveryButton", m_dis)
+        _button_faces(t, "LiveryButton", 14.0, 9.0, 14.0, 9.0)
 
         # ---- LineEdit: the route-number plate look ----------------------------
         if f_body != null:
@@ -308,31 +245,18 @@ static func _build() -> Theme:
         t.set_color("font_placeholder_color", "LineEdit", Color(STEEL_D, 0.68))
         t.set_color("caret_color", "LineEdit", NAVY)
         t.set_color("selection_color", "LineEdit", Color(AMBER, 0.35))
-        var e_normal := _bed(Color.WHITE, 8.0, 6.0, 8.0, 6.0, 2, Color(NAVY, 0.45), 1)
-        t.set_stylebox("normal", "LineEdit", e_normal)
-        var e_focus := _bed(Color.WHITE, 8.0, 6.0, 8.0, 6.0, 2, AMBER, 2)
-        t.set_stylebox("focus", "LineEdit", e_focus)
+        t.set_stylebox("normal", "LineEdit", _bed(Color.WHITE, 8.0, 6.0, 8.0, 6.0, 2, Color(NAVY, 0.45), 1))
+        t.set_stylebox("focus", "LineEdit", _bed(Color.WHITE, 8.0, 6.0, 8.0, 6.0, 2, AMBER, 2))
 
         # ---- HSlider: a signage-grade track + square navy grabber ------------
         var track := StyleBoxFlat.new()
         track.bg_color = Color(NAVY, 0.18)
-        track.corner_radius_top_left = 1
-        track.corner_radius_top_right = 1
-        track.corner_radius_bottom_left = 1
-        track.corner_radius_bottom_right = 1
+        track.set_corner_radius_all(1)
         track.content_margin_top = 3.0
         track.content_margin_bottom = 3.0
         t.set_stylebox("slider", "HSlider", track)
-        var fill := StyleBoxFlat.new()
-        fill.bg_color = NAVY
-        fill.content_margin_top = 3.0
-        fill.content_margin_bottom = 3.0
-        t.set_stylebox("grabber_area", "HSlider", fill)
-        var fill_h := StyleBoxFlat.new()
-        fill_h.bg_color = NAVY_D
-        fill_h.content_margin_top = 3.0
-        fill_h.content_margin_bottom = 3.0
-        t.set_stylebox("grabber_area_highlight", "HSlider", fill_h)
+        t.set_stylebox("grabber_area", "HSlider", _slider_bar(NAVY))
+        t.set_stylebox("grabber_area_highlight", "HSlider", _slider_bar(NAVY_D))
         if f_body != null:
                 t.set_font("font", "CheckBox", f_body)
                 t.set_font("font", "CheckButton", f_body)
@@ -342,17 +266,7 @@ static func _build() -> Theme:
         t.set_color("font_color", "CheckButton", NAVY)
 
         # ---- separators: manifest hairlines -----------------------------------
-        var hair := StyleBoxLine.new()
-        hair.color = Color(NAVY, 0.14)
-        hair.grow_begin = 0.0
-        hair.grow_end = 0.0
-        hair.thickness = 1.0
-        t.set_stylebox("separator", "HSeparator", hair)
-        var vsep := StyleBoxLine.new()
-        vsep.color = Color(IVORY, 0.22)
-        vsep.grow_begin = 0.0
-        vsep.grow_end = 0.0
-        vsep.thickness = 1.0
-        t.set_stylebox("separator", "VSeparator", vsep)
+        t.set_stylebox("separator", "HSeparator", _hline(Color(NAVY, 0.14)))
+        t.set_stylebox("separator", "VSeparator", _hline(Color(IVORY, 0.22)))
 
         return t

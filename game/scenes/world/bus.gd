@@ -92,7 +92,7 @@ func setup(pack, cfg: Dictionary) -> void:
 		# bigger than the bus itself is not bodywork
 		var pt: Dictionary = part.get("transform", {})
 		if not pt.is_empty():
-			var sz := BspkPack.bmsh_size(bytes)
+			var sz := Bmsh.size(bytes)
 			if sz != Vector3.ZERO:
 				var sc: Array = pt.get("scale", [1.0, 1.0, 1.0])
 				var sx := sz.x * absf(float(sc[0]))
@@ -102,7 +102,7 @@ func setup(pack, cfg: Dictionary) -> void:
 					skipped_colliders += 1
 					Debug.dlog("[bus] skip collider part '%s' (%.1f x %.1f x %.1f m)" % [mesh_id, sx, sy, szz])
 					continue
-		var mesh := BspkPack.parse_bmsh(bytes)
+		var mesh := Bmsh.parse(bytes)
 		if mesh == null:
 			skipped += 1
 			Debug.dlog("[bus] skip part — bad mesh '%s'" % mesh_id)

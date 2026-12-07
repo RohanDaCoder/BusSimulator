@@ -81,8 +81,8 @@ recent log tail).
 ```sh
 python3 tools/font_build.py   # first: UI fonts (generated, never committed — needs fonttools)
 godot --headless --path game --import        # then: class cache
-godot --headless --path game res://tests/test_scene.tscn   # 120 checks, exit-code gate
-godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk   # 99 incl. the real-pack integration
+godot --headless --path game res://tests/test_scene.tscn   # 124 checks, exit-code gate
+godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk   # 103 incl. the real-pack integration
 ```
 
 The suite parses every script in the project, unit-tests the BMSH mesh
