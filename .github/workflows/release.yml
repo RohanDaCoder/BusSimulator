@@ -4,11 +4,18 @@ name: release
 # Release. `git tag v0.6.0 && git push origin v0.6.0` is the entire release
 # process; nothing publishes from plain branch pushes.
 #
+# Every release ships the self-updater's manifest too (bs_update.json,
+# written by tools/update_manifest.py): the game fetches
+# releases/latest/download/bs_update.json - a plain asset download, no
+# GitHub API - and swaps its own single-file executable. The `latest`
+# shortcut only serves non-prereleases, so prerelease tags never
+# self-install onto players.
+#
 # Job split is a trust boundary, not ceremony:
 #   - test    runs the project's own scripts (font build, Godot import,
 #             test scene) → contents: read only, token never persists.
-#   - export  runs the exporters (project code again) → contents: read only;
-#             its only write is the artifact.
+#   - export  runs the exporters and the manifest writer (project code
+#             again) → contents: read only; its only write is the artifact.
 #   - publish is the ONLY job with contents: write, and it runs nothing but
 #             the pinned download-artifact + action-gh-release actions.
 # All actions are SHA-pinned; keep the # vX comments for Dependabot.
@@ -76,15 +83,31 @@ jobs:
           mkdir -p game/builds
           godot --headless --path game --export-release "Windows Desktop"
           godot --headless --path game --export-release "Linux"
+          # bare single-file executables for the in-game self-updater (same
+          # presets, plain output paths - the presets embed their .pck, so
+          # one executable is the whole game and can be swapped in place)
+          godot --headless --path game --export-release "Windows Desktop" game/builds/BusSimulator-Windows-x86_64.exe
+          godot --headless --path game --export-release "Linux" game/builds/BusSimulator-Linux-x86_64
           ls -la game/builds
           # fail loudly instead of publishing a half-built release
           test -f game/builds/BusSimulator-Windows-x86_64.zip
           test -f game/builds/BusSimulator-Linux-x86_64.zip
+          test -f game/builds/BusSimulator-Windows-x86_64.exe
+          test -f game/builds/BusSimulator-Linux-x86_64
+
+      - name: Write bs_update.json (the self-updater's manifest)
+        run: |
+          python3 tools/update_manifest.py --builds game/builds \
+            --tag "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: builds
-          path: game/builds/*.zip
+          path: |
+            game/builds/*.zip
+            game/builds/*.exe
+            game/builds/BusSimulator-Linux-x86_64
+            game/builds/bs_update.json
           if-no-files-found: error
           retention-days: 7
 
@@ -102,7 +125,8 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum *.zip > SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -print0 \
+            | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create the release with the builds
@@ -110,6 +134,9 @@ jobs:
         with:
           files: |
             dist/*.zip
+            dist/*.exe
+            dist/BusSimulator-Linux-x86_64
+            dist/bs_update.json
             dist/SHA256SUMS.txt
           generate_release_notes: true
           fail_on_unmatched_files: true
