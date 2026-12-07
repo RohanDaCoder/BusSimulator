@@ -22,16 +22,15 @@ func run() -> void:
 	_check("app: camera rig exists", world.camera != null)
 	_check("app: DRIVE state (--auto-start)", Game.state == Game.State.DRIVE)
 	_check("app: stop zone present", world.stops.size() == 1)
-	# camera blockers vs bus blockers: road furniture (the fixture's RoadFence
-	# instance solid) still blocks the BUS but never the camera
-	_check("app: road furniture still blocks the bus",
-			world.solids.any(func(s: Dictionary) -> bool:
-					return str(s.get("name", "")).to_lower().contains("roadfence")))
-	_check("app: camera blockers exclude road furniture",
-			world.camera.solids.all(func(s: Dictionary) -> bool:
+	# road furniture is classified out of the solids at build time — it
+	# never blocks the bus NOR the camera (the old model kept it for the
+	# bus and dropped it for the camera only, which lined every road
+	# with invisible blocking circles)
+	_check("app: road furniture never blocks the bus",
+			world.solids.all(func(s: Dictionary) -> bool:
 					return not RoadNetwork.is_road_marker(str(s.get("name", "")))))
-	_check("app: camera blockers keep unnamed map solids",
-			world.camera.solids.size() <= world.solids.size())
+	_check("app: camera blockers equal the bus blockers (one list)",
+			world.camera.solids.size() == world.solids.size())
 	# UI (the drive HUD is part of the boot - fonts must load, the HUD
 	# must be up, and the readouts must tick)
 	var ui: CanvasLayer = main.get_node_or_null("UI")

@@ -23,6 +23,21 @@ func run() -> void:
 			n_road += 1
 	_check("real: road markers >= 8 (traffic needs them)", n_road >= 8)
 
+	# a flat-shaded (no-normals) bus part keeps its uvs through parse —
+	# the single-texel smear regression (flags: uv bit set, normal bit
+	# clear); real packs ship such parts (collider gizmos, panels)
+	var flat_kept := false
+	for part in p.bus_parts:
+		var b: PackedByteArray = p.file(str(part.get("mesh", "")))
+		if b.size() >= 20 and b.decode_u32(8) == 2:
+			var m := Bmsh.parse(b)
+			if m != null:
+				var uv_v = m.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+				flat_kept = typeof(uv_v) == TYPE_PACKED_VECTOR2_ARRAY \
+						and (uv_v as PackedVector2Array).size() > 0
+			break
+	_check("real: flat-shaded bus part keeps its uvs", flat_kept)
+
 	Game.load_pack_path(path)
 	Game.auto_start = true
 	var main: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
@@ -39,6 +54,20 @@ func run() -> void:
 	_check("real: traffic cars placed", world.traffic.cars.size() >= 1)
 	_check("real: stops built", world.stops.size() > 0)
 	_check("real: DRIVE state (--auto-start)", Game.state == Game.State.DRIVE)
+	# collider classification on real content: furniture out, elevated
+	# circles stay listed but never hit the ground-level bus
+	_check("real: road furniture classified out of the colliders",
+			world.solids.all(func(s: Dictionary) -> bool:
+					return not RoadNetwork.is_road_marker(str(s.get("name", "")))))
+	var elevated: Array = world.solids.filter(func(s: Dictionary) -> bool:
+			return (s["pos"] as Vector3).y > world.bus.global_position.y + world.bus.height + 1.0)
+	_check("real: the pack has elevated colliders (rooftop circles)", elevated.size() > 100)
+	var all_clear := true
+	for s in elevated:
+		if world.bus.hits_circle(s["pos"], float(s["radius"])):
+			all_clear = false
+			break
+	_check("real: elevated colliders never hit the ground-level bus", all_clear)
 	world.bus.test_input = {"fwd": true}
 	for i in 240:
 		await get_tree().physics_frame

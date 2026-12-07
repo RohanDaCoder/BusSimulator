@@ -320,6 +320,7 @@ func _register_input() -> void:
         _action("reset_bus", [KEY_R])
         _action("debug_overlay", [KEY_F3])
         _action("debug_log", [KEY_F4])
+        _action("debug_collisions", [KEY_F5])
         _action("start_drive", [KEY_ENTER, KEY_KP_ENTER])
         _action("back_menu", [KEY_ESCAPE])
 

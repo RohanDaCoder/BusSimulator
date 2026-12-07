@@ -194,6 +194,34 @@ func kmh() -> float:
 	return absf(speed * 3.6)
 
 
+## ------------------------------------------------------------- collision probe
+
+## Meters of clearance the crash test pads every solid circle with. The
+## collision debug view draws this as the nose probe ring: a crash fires
+## exactly when that ring overlaps a solid's own ring.
+const NOSE_CLEARANCE := 2.2
+
+## The bumper point the crash test drives into solids (45% of the length
+## ahead of the bus origin — port of the original nose calculation).
+func nose() -> Vector3:
+	return global_position + global_transform.basis * Vector3(0.0, 0.0, 1.0) * (length * 0.45)
+
+## Does this solid circle hit the bus? Colliders are XZ circles that carry
+## a Y: one outside the bus's own vertical band (a rooftop, a collider
+## buried under a hill) can never touch the bodywork — height decides, XZ
+## alone did not (that was the "crashes into thin air" bug).
+func hits_circle(pos: Vector3, radius: float) -> bool:
+	if radius <= 0.0:
+		return false
+	if pos.y > global_position.y + height + 1.0 or pos.y < global_position.y - 2.0:
+		return false
+	var n := nose()
+	var dx := pos.x - n.x
+	var dz := pos.z - n.z
+	var r := radius + NOSE_CLEARANCE
+	return dx * dx + dz * dz < r * r
+
+
 func spec() -> Dictionary:
 	return {"length": length, "width": width, "height": height, "max_speed": max_speed}
 

@@ -64,24 +64,29 @@ pip install fonttools && python3 tools/font_build.py
 #    NOTHING that references a class_name can even parse)
 $GODOT --headless --path game --import
 
-# 2. full test suite (150 checks headless, 126 with a real --bspack:
+# 2. full test suite (171 checks headless, 152 with a real --bspack:
 #    one suite per file under tests/ — parse-every-script, BMSH/RoadNetwork
-#    units, synthetic-pack pipeline, camera collision, the invalid-pack
-#    rejection battery, screen flow incl. the load-screen auto-close,
-#    app boot, drive smoke;
+#    units, synthetic-pack pipeline, camera collision, the collision model
+#    (height band, furniture/footprint filters, the F5 view), the
+#    invalid-pack rejection battery, screen flow incl. the load-screen
+#    auto-close, app boot, drive smoke;
 #    exit code is meaningful — quit(1) on any failure)
 $GODOT --headless --path game res://tests/test_scene.tscn
 
-# 3. with a real pack (not committed — see zero content):
-$GODOT --headless --path game res://tests/test_scene.tscn -- --bspack=/path/to/pack.bspk
+# 3. with a real pack (not committed — see zero content): the hosted sample
+#    is THE pack for pack-dependent testing — download it once and use it:
+curl -L -o sample.bspk https://rohandacoder.github.io/BusSimulator/sample.bspk
+$GODOT --headless --path game res://tests/test_scene.tscn -- --bspack=/path/to/sample.bspk
 
 # 4. grep for the def trap before committing (see pitfalls):
 grep -rn '^[[:space:]]*def ' game/   # MUST be empty
 ```
 
 **Run the game:** `--bspack=` loads a pack; `--auto-start` enters DRIVE;
-`--demo` self-drives (trailers/screenshots); `--debug` verbose dlog.
-In-game: Esc pauses while driving, Esc backs out of every screen.
+`--demo` self-drives (trailers/screenshots); `--debug` verbose dlog;
+`--debug-colliders` starts the collision wireframe view up.
+In-game: Esc pauses while driving, Esc backs out of every screen; F3 the
+debug overlay, F4 the verbose log, F5 the collision wireframe view.
 
 **Visual check (CLI, no editor):** the game saves its own screenshots.
 `--ui=SCREEN` (title / load / load-error / settings / pause) brings a specific screen up
@@ -138,7 +143,10 @@ The bugs these rules fixed once already — they stay fixed:
 - **Coordinates: Unity is left-handed, the engine right-handed.** The
   packer exports meshes with X negated and winding reversed for Bevy
   (CCW); Godot renders CW fronts, so `Bmsh.parse` flips the winding one
-  more time. `BspkPack.to_transform` mirrors X and conjugates the
+  more time — and flips UV V (`v' = 1 - v`: Unity's UV origin is
+  bottom-left, the engine's is top-left; the packer's image X pre-mirror
+  is the other half of the same convention).
+  `BspkPack.to_transform` mirrors X and conjugates the
   quaternion. Never hand-mirror in gameplay code — always go through
   these two functions. (The pack format is three modules:
   `BspkPack` container/loader, `BspkValidate` shape checks, `Bmsh`
@@ -150,6 +158,17 @@ The bugs these rules fixed once already — they stay fixed:
   i64 max so they are written as two's-complement negatives). Never
   `randi()` anything gameplay-visible — multiplayer peers must simulate
   identical traffic streams.
+- **Collisions are the solids-circle model, not physics bodies.** No
+  StaticBody/CharacterBody exists in the world; `_check_collisions` tests
+  the bus nose circle (`Bus.nose` + `NOSE_CLEARANCE` padding) against the
+  `world.solids` `{pos, radius}` circles, and a circle only hits inside
+  the bus's own height band (`Bus.hits_circle` — an XZ-only test once
+  crashed the bus into rooftop colliders "in thin air"). Road-marker
+  furniture circles and big footprints reaching the road corridor never
+  enter the list at build time (the camera reads the same list).
+  `collision_debug_view.gd` (F5 / `--debug-colliders`) draws the list as
+  wireframes — the game's own visible-collision-shapes view (Godot's
+  `--debug-collisions` shows nothing here: there are no physics bodies).
 - **GDScript Dictionaries cannot be null.** `sample()/respawn()` return
   `{}`; callers test `is_empty()`.
 

@@ -11,7 +11,8 @@ extends Camera3D
 ## crashes into), and the height is clamped to the pack's ground grid, so
 ## the camera never sits inside a building or under the terrain. Driver mode
 ## is exempt: the seat is inside the bus by design. Road-furniture circles
-## never reach this rig at all (world.gd::_camera_solids filters them).
+## never reach this rig or the bus at all — world.gd classifies them out of
+## the solids at build time (see _build_instances).
 
 const MODES: PackedStringArray = ["chase", "driver", "cinematic"]
 

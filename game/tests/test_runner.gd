@@ -28,6 +28,7 @@ const ALWAYS: Array = [
 	preload("res://tests/test_road_network.gd"),
 	preload("res://tests/test_pack_pipeline.gd"),
 	preload("res://tests/test_camera_collision.gd"),
+	preload("res://tests/test_collision_model.gd"),
 	preload("res://tests/test_invalid_packs.gd"),
 ]
 const WITHOUT_PACK: Array = [

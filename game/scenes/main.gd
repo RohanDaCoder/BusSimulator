@@ -107,6 +107,11 @@ func _unhandled_input(event: InputEvent) -> void:
                 Debug.enabled = not Debug.enabled
                 Debug.dlog("[debug] verbose logging %s" % ("ON" if Debug.enabled else "OFF"))
                 return
+        if event.is_action_pressed("debug_collisions"):
+                # wireframe view of the collision solids (world owns the view)
+                if world != null:
+                        world.toggle_collision_view()
+                return
         # the world is frozen behind the pause board - no gameplay keys
         if get_tree().paused:
                 return

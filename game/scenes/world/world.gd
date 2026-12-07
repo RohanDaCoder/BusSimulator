@@ -12,12 +12,16 @@ extends Node3D
 const CameraRigScript := preload("res://scenes/camera_rig.gd")
 const BusScript := preload("res://scenes/world/bus.gd")
 const TrafficManagerScript := preload("res://scenes/world/traffic_manager.gd")
+const CollisionDebugViewScript := preload("res://scenes/world/collision_debug_view.gd")
 
 var pack = null  # BspkPack (set by build())
 var net: RoadNetwork
 var bus: Node3D
 var traffic: Node3D
 var camera: Camera3D
+## the F5 wireframe view of the collision solids (collision_debug_view.gd,
+## built lazily on first toggle)
+var _collision_view = null  # CollisionDebugView or null
 
 ## stop/fuel zones + colliders (data, not nodes: the gameplay only needs
 ## positions and radii - see check_collisions/serve_stops)
@@ -39,12 +43,14 @@ func build() -> void:
 
         _build_environment(map)
         var n_spawned := _build_terrain(map)
-        n_spawned += _build_instances(map)
+        # the road network precedes the instances: instance colliders are
+        # classified against the road corridor (furniture, footprints)
         net = _build_road_network(map)
+        n_spawned += _build_instances(map, net)
         _build_stops(map)
         _build_fuel_stations(map)
         _build_solids(map, net)
-        camera.set_collision_solids(_camera_solids())
+        camera.set_collision_solids(solids)
         traffic = TrafficManagerScript.new()
         traffic.name = "Traffic"
         add_child(traffic)
@@ -57,6 +63,8 @@ func build() -> void:
         _setup_audio()
         camera.set_menu_subject(bus)
         set_menu_camera()
+        if "--debug-colliders" in Game.args:
+                set_collision_view(true)
         Debug.dlog("[scene] map '%s': %d entities + %d traffic in %d ms" % [
                         pack.map_name(), n_spawned, n_traffic, Time.get_ticks_msec() - t0])
 
@@ -78,34 +86,37 @@ func _physics_process(dt: float) -> void:
 
 
 func _check_collisions() -> void:
-        # port of check_collisions: the bus nose against static solid circles
+        # port of check_collisions: the bus nose circle against the static
+        # solid circles (bus.hits_circle owns the geometry: nose point,
+        # clearance padding and the height band that keeps the bus from
+        # crashing into thin air)
         if absf(bus.speed) < 0.5:
                 return
-        var basis := bus.global_transform.basis
-        var nose: Vector3 = bus.global_position + basis * Vector3(0.0, 0.0, 1.0) * (bus.length * 0.45)
-        var vel: Vector3 = basis * Vector3(0.0, 0.0, 1.0) * bus.speed
+        var nose: Vector3 = bus.nose()
+        var fwd: Vector3 = bus.global_transform.basis * Vector3(0.0, 0.0, 1.0)
+        var vel: Vector3 = fwd * bus.speed
         for solid in solids:
                 var radius: float = solid["radius"]
                 if radius <= 0.0:
                         continue
                 var q: Vector3 = solid["pos"]
+                if not bus.hits_circle(q, radius):
+                        continue
                 var dx := q.x - nose.x
                 var dz := q.z - nose.z
-                var r := radius + 2.2
-                if dx * dx + dz * dz < r * r:
-                        # only an actual impact: skip while the bounce already carries
-                        # the bus away from the obstacle (else one graze re-crashes
-                        # every frame and spams toasts)
-                        if vel.x * dx + vel.z * dz <= 0.0:
-                                continue
-                        bus.crashes += 1
-                        bus.speed = -(minf(absf(bus.speed), 2.0) + 1.0)
-                        var cost := int(Game.cfg["crash_cost"])
-                        bus.money = maxi(bus.money - cost, 0)
-                        Debug.dlog("[sim] crash #%d at (%.1f, %.1f) - %s" % [
-                                        bus.crashes, nose.x, nose.z, Game.fmt_money(cost)])
-                        Game.toast.emit("CRASH! Repair cost %s" % Game.fmt_money(cost))
-                        return
+                # only an actual impact: skip while the bounce already carries
+                # the bus away from the obstacle (else one graze re-crashes
+                # every frame and spams toasts)
+                if vel.x * dx + vel.z * dz <= 0.0:
+                        continue
+                bus.crashes += 1
+                bus.speed = -(minf(absf(bus.speed), 2.0) + 1.0)
+                var cost := int(Game.cfg["crash_cost"])
+                bus.money = maxi(bus.money - cost, 0)
+                Debug.dlog("[sim] crash #%d at (%.1f, %.1f) - %s" % [
+                                bus.crashes, nose.x, nose.z, Game.fmt_money(cost)])
+                Game.toast.emit("CRASH! Repair cost %s" % Game.fmt_money(cost))
+                return
 
 
 func _serve_stops(dt: float) -> void:
@@ -248,9 +259,11 @@ func _build_terrain(map: Dictionary) -> int:
 ## Every scene instance at its real world transform. Instances sharing a
 ## (mesh, material) pair go into ONE MultiMesh - the Godot equivalent of
 ## the old engine's draw-call batching (21k instances -> ~mesh-count draws).
-func _build_instances(map: Dictionary) -> int:
+func _build_instances(map: Dictionary, road_net: RoadNetwork) -> int:
         var instances: Array = map.get("instances", [])
         var n_solid := 0
+        var n_furniture := 0
+        var n_footprint := 0
         var n_bad := 0
         var groups: Dictionary = {}  # mesh_id -> {mat_id -> {mesh, mat, transforms}}
         for inst_v in instances:
@@ -269,9 +282,23 @@ func _build_instances(map: Dictionary) -> int:
                         groups[mk][matk] = {"mesh": mesh, "mat": mat, "transforms": []}
                 groups[mk][matk]["transforms"].append(t)
                 if bool(inst.get("solid", false)) and float(inst.get("radius", 0.0)) > 0.0:
-                        solids.append({"pos": t.origin, "radius": float(inst["radius"]),
-                                        "name": str(inst.get("name", ""))})
-                        n_solid += 1
+                        var rad := float(inst["radius"])
+                        var iname := str(inst.get("name", ""))
+                        # road furniture (fence corridors, road cracks, route signs,
+                        # barricades) never blocks the bus: the pack exports every
+                        # furniture piece as an XZ circle far bigger than the thin
+                        # mesh, and the pieces line every road corridor — the same
+                        # circles already never reached the camera
+                        if RoadNetwork.is_road_marker(iname):
+                                n_furniture += 1
+                        # building footprints: circles overshooting their real
+                        # footprint that reach the road corridor never block (the
+                        # same rule the map's own solids follow, _build_solids)
+                        elif rad >= 9.0 and road_net.near_marker(t.origin.x, t.origin.z, rad + 6.0):
+                                n_footprint += 1
+                        else:
+                                solids.append({"pos": t.origin, "radius": rad, "name": iname})
+                                n_solid += 1
         var spawned := 0
         for g in groups.values():
                 for entry in g.values():
@@ -289,8 +316,8 @@ func _build_instances(map: Dictionary) -> int:
                         mmi.material_override = entry["mat"]
                         add_child(mmi)
                         spawned += transforms.size()
-        Debug.dlog("[scene] %d instances in %d draw groups (%d solid, %d bad meshes)" % [
-                        instances.size(), groups.size(), n_solid, n_bad])
+        Debug.dlog("[scene] %d instances in %d draw groups (%d solid, %d road furniture, %d footprints, %d bad meshes)" % [
+                        instances.size(), groups.size(), n_solid, n_furniture, n_footprint, n_bad])
         return spawned
 
 
@@ -405,20 +432,6 @@ func _build_solids(map: Dictionary, road_net: RoadNetwork) -> void:
                 Debug.dlog("[scene] %d stop/fuel zone colliders and %d over-broad building circles board or clear instead of block" % [n_zone, n_road])
 
 
-## The camera's blocker list: the world's solids minus road-furniture
-## circles (road-marker-named instances - fence corridors, road cracks,
-## route signs, barricades). That furniture lines every road at ~1 m height;
-## the chase cam rides at ~7 m and would otherwise be glued to the bus's
-## rear along every corridor. The bus keeps colliding with them (world.solids).
-func _camera_solids() -> Array:
-        var out: Array = []
-        for s_v in solids:
-                var s: Dictionary = s_v
-                if RoadNetwork.is_road_marker(str(s.get("name", ""))):
-                        continue
-                out.append(s)
-        return out
-
 func _setup_audio() -> void:
         var audio: Dictionary = pack.manifest.get("audio", {})
         var horn_path := str(audio.get("horn", ""))
@@ -471,6 +484,31 @@ func play_horn() -> void:
                 horn_player.play()
 
 
+## Toggle the wireframe view of the collision solids (F5 in-game, or
+## --debug-colliders at boot). Built lazily on first use.
+func toggle_collision_view() -> void:
+        if _collision_view == null:
+                _build_collision_view()
+        _collision_view.toggle()
+        Debug.dlog("[debug] collision view %s" % ("ON" if _collision_view.enabled else "OFF"))
+
+
+func set_collision_view(on: bool) -> void:
+        if _collision_view == null:
+                if not on:
+                        return
+                _build_collision_view()
+        _collision_view.set_enabled(on)
+        Debug.dlog("[debug] collision view %s" % ("ON" if on else "OFF"))
+
+
+func _build_collision_view() -> void:
+        _collision_view = CollisionDebugViewScript.new()
+        _collision_view.name = "CollisionDebugView"
+        add_child(_collision_view)
+        _collision_view.build(solids, bus)
+
+
 func _push_stats() -> void:
         Debug.set_stat("fps", Engine.get_frames_per_second())
         Debug.set_stat("state", Game.STATE_NAMES[Game.state])
@@ -484,3 +522,5 @@ func _push_stats() -> void:
         Debug.set_stat("camera", camera.mode_name())
         Debug.set_stat("stops.served", "%d/%d" % [served.size(), stops.size()])
         Debug.set_stat("map", pack.map_name())
+        Debug.set_stat("colliders", "%d circles%s" % [solids.size(),
+                        " - F5 view ON" if _collision_view != null and _collision_view.enabled else ""])
