@@ -44,6 +44,7 @@ func build() -> void:
         _build_stops(map)
         _build_fuel_stations(map)
         _build_solids(map, net)
+        camera.set_collision_solids(_camera_solids())
         traffic = TrafficManagerScript.new()
         traffic.name = "Traffic"
         add_child(traffic)
@@ -268,7 +269,8 @@ func _build_instances(map: Dictionary) -> int:
                         groups[mk][matk] = {"mesh": mesh, "mat": mat, "transforms": []}
                 groups[mk][matk]["transforms"].append(t)
                 if bool(inst.get("solid", false)) and float(inst.get("radius", 0.0)) > 0.0:
-                        solids.append({"pos": t.origin, "radius": float(inst["radius"])})
+                        solids.append({"pos": t.origin, "radius": float(inst["radius"]),
+                                        "name": str(inst.get("name", ""))})
                         n_solid += 1
         var spawned := 0
         for g in groups.values():
@@ -402,6 +404,20 @@ func _build_solids(map: Dictionary, road_net: RoadNetwork) -> void:
         if n_zone > 0 or n_road > 0:
                 Debug.dlog("[scene] %d stop/fuel zone colliders and %d over-broad building circles board or clear instead of block" % [n_zone, n_road])
 
+
+## The camera's blocker list: the world's solids minus road-furniture
+## circles (road-marker-named instances - fence corridors, road cracks,
+## route signs, barricades). That furniture lines every road at ~1 m height;
+## the chase cam rides at ~7 m and would otherwise be glued to the bus's
+## rear along every corridor. The bus keeps colliding with them (world.solids).
+func _camera_solids() -> Array:
+        var out: Array = []
+        for s_v in solids:
+                var s: Dictionary = s_v
+                if RoadNetwork.is_road_marker(str(s.get("name", ""))):
+                        continue
+                out.append(s)
+        return out
 
 func _setup_audio() -> void:
         var audio: Dictionary = pack.manifest.get("audio", {})
