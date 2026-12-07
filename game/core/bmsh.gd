@@ -3,7 +3,7 @@ extends RefCounted
 ## BMSH binary codec + pack image decode — the binary half of the .bspk
 ## format (see BspkPack for the container, BspkValidate for the shapes).
 ## Pure statics, no state: everything here is a bytes -> value function,
-## testable in isolation (tests/test_runner.gd::_unit_bmsh).
+## testable in isolation (tests/test_bmsh.gd).
 ##
 ## ## Binary mesh format ("BMSH" v1), little-endian:
 ##   magic u32 | version u32 | flags u32 (1=normals, 2=uvs)

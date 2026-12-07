@@ -81,8 +81,8 @@ recent log tail).
 ```sh
 python3 tools/font_build.py   # first: UI fonts (generated, never committed — needs fonttools)
 godot --headless --path game --import        # then: class cache
-godot --headless --path game res://tests/test_scene.tscn   # 124 checks, exit-code gate
-godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk   # 103 incl. the real-pack integration
+godot --headless --path game res://tests/test_scene.tscn   # 150 checks, exit-code gate
+godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk   # 126 incl. the real-pack integration
 ```
 
 The suite parses every script in the project, unit-tests the BMSH mesh
@@ -91,6 +91,9 @@ traffic LCG), writes a synthetic `.bspk` STORED zip on the fly, verifies the
 full screen flow (title → load content → auto-close → drive → pause →
 settings) and boots the whole app on the synthetic pack, then — with
 `--bspack=` — loads a real pack, builds the world and smoke-drives the bus.
+Each area is its own file under `game/tests/` — one suite per purpose
+(extending the shared `TestCase` base, fixtures in `tests/helpers/`),
+aggregated by a slim coordinator.
 See `AGENTS.md` for the full workflow, the architecture invariants
 (world-space traffic, standalone camera, the mirroring rules) and the
 GDScript pitfalls this engine's history discovered.

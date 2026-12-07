@@ -7,7 +7,7 @@ extends RefCounted
 ## A pack passes when validate() + bus() + gameplay() all return "".
 ## Rejections are player-readable reasons — Game.load_pack_path shows
 ## them in the load screen's status line; the tests assert on their exact
-## wording (tests/test_runner.gd::_run_invalid_packs), so change a string
+## wording (tests/test_invalid_packs.gd), so change a string
 ## here and the battery fails until the docs table is updated too.
 ##
 ## The contract: missing keys are fine (the documented defaults apply);

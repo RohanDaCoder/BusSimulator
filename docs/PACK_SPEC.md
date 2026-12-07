@@ -376,7 +376,7 @@ also the reference for hand-built packs):
 ```
 manifest.json:
 {
-  "format": 2, "name": "Synthetic Test Pack", "packer": "test_runner",
+  "format": 2, "name": "Synthetic Test Pack", "packer": "fixture_pack",
   "buses": ["bus0"], "gameplay": "gameplay.json", "audio": {},
   "map": {
     "name": "testmap",
@@ -410,10 +410,11 @@ buses/bus0/parts.json:
 + the referenced .bmsh / .png / heights.bin entries
 ```
 
-(The full working code for this pack is `game/tests/test_runner.gd::
-_fixture_pack` — including a hand-rolled STORED-zip writer, a BMSH writer
-and a CRC32, i.e. everything needed to build packs without the reference
-tool.)
+(The full working code for this pack is `game/tests/helpers/
+fixture_pack.gd` — with the STORED-zip writer, the BMSH writer and the
+CRC32 in `tests/helpers/zip_writer.gd` / `bmsh_builder.gd`, i.e.
+everything needed to build packs without the reference tool; the checks
+that drive it are `game/tests/test_pack_pipeline.gd`.)
 
 ## 13. Loading pipeline and validation
 
@@ -474,9 +475,9 @@ Two conventions keep old packs loadable:
   non-numeric values) are rejected.
 
 The full battery of these rejections is
-`game/tests/test_runner.gd::_run_invalid_packs` (21 malformed variants,
-plus the bare-`"buses"`-string and JSON-null compatibility checks), which
-runs in every CI gate.
+`game/tests/test_invalid_packs.gd` (21 malformed variants written by
+tests/helpers/invalid_pack.gd, plus the bare-`"buses"`-string and
+JSON-null compatibility checks), which runs in every CI gate.
 
 ## 14. Legacy keys and versioning
 
