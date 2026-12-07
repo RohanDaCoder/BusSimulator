@@ -338,6 +338,15 @@ keep it that way (they apply to every new file, game or test alike):
   exist** — a `--script` file cannot reference `Game`/`Debug` or
   `class_name`s. That is why the test suite is a SCENE
   (`res://tests/test_scene.tscn`), not a MainLoop script.
+- **`--path` chdir's into the project, and `--export-release` output paths
+  are resolved from there** — `godot --path game --export-release "Linux"
+  builds/foo` writes `game/builds/foo`; a workspace-relative
+  `game/builds/foo` fails with "The given export path doesn't exist".
+- **On Linux `OS.get_executable_path()` is a LIVE `/proc/self/exe`
+  readlink** — once the self-updater unlinks the running binary it
+  returns `"<path> (deleted)"`, and `OS.set_restart_on_exit` (which uses
+  it) fails silently. The updater captures the path at boot and spawns
+  the replacement with `OS.create_process` instead.
 - **Godot's pack loader accepts only `.pck`/`.zip` paths.** `BspkPack`
   stages every `.bspk` to `user://_loaded_pack.zip` before
   `load_resource_pack` — keep that indirection.

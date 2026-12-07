@@ -85,9 +85,11 @@ jobs:
           godot --headless --path game --export-release "Linux"
           # bare single-file executables for the in-game self-updater (same
           # presets, plain output paths - the presets embed their .pck, so
-          # one executable is the whole game and can be swapped in place)
-          godot --headless --path game --export-release "Windows Desktop" game/builds/BusSimulator-Windows-x86_64.exe
-          godot --headless --path game --export-release "Linux" game/builds/BusSimulator-Linux-x86_64
+          # one executable is the whole game and can be swapped in place).
+          # NOTE: --path chdir's into the project, so output paths are
+          # PROJECT-relative (game/builds/...), not workspace-relative.
+          godot --headless --path game --export-release "Windows Desktop" builds/BusSimulator-Windows-x86_64.exe
+          godot --headless --path game --export-release "Linux" builds/BusSimulator-Linux-x86_64
           ls -la game/builds
           # fail loudly instead of publishing a half-built release
           test -f game/builds/BusSimulator-Windows-x86_64.zip
