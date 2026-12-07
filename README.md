@@ -39,6 +39,30 @@ full format specification).
 
 3. Click **Drive** (or press Enter).
 
+## Self-updates
+
+Release builds check for a newer version on every launch. Each GitHub
+release ships a small `bs_update.json` manifest (asset URL, SHA-256,
+size, notes link), and the game fetches
+`…/releases/latest/download/bs_update.json` — a plain asset download with
+**no GitHub API calls and no login** (the API is rate-limited; a static
+asset is not). When an update is found, a board offers three choices:
+
+- **Update now** — download → SHA-256 check → swap → restart. The exports
+  are single self-contained executables (the `.pck` is embedded), so the
+  update is one file: on **Windows** the running `.exe` is renamed to
+  `.old` (cleaned up on the next boot) and the new one written under the
+  original name; on **Linux** the running file is simply deleted and
+  rewritten in place, then marked executable.
+- **Play current version** — dismiss for this session; asked again next
+  launch.
+- **Remind me in 24 hours** — writes a `bs_update_delay` timestamp into
+  the Godot `user://` config directory; the board stays hidden until it
+  passes (the release manifest can retune the hours).
+
+Offline, rate-limited or behind a proxy? The game just plays the current
+version — the check never blocks or crashes the boot.
+
 ## The screens
 
 - **Title** — destination board with the roll sign and the loaded pack's
@@ -49,6 +73,8 @@ full format specification).
 - **Settings** — master volume, mute, fullscreen, V-Sync (applied live,
   persisted across runs).
 - **Pause** (Esc while driving) — resume / settings / main menu / quit.
+- **Update** — the launch check's board: update now / play the current
+  version / remind me later (see *Self-updates* above).
 - **Drive HUD** — next-stop destination sign with distance, cash readout,
   instrument cluster (speed, passengers, crashes, distance, fuel) and a
   controls hint that fades away.
@@ -68,8 +94,10 @@ stop at a fuel station to refuel.
 | `--auto-start` | enter DRIVE as soon as a pack is loaded |
 | `--demo` | self-driving bus (trailers / screenshots) |
 | `--at=X,Z[,YAW]` | start the bus somewhere else (the pack spawn is a depot parking bay) |
-| `--ui=SCREEN` | bring a screen up before `--shot` captures it (title / load / load-error / settings / pause) |
+| `--ui=SCREEN` | bring a screen up before `--shot` captures it (title / load / load-error / settings / pause / update) |
 | `--shot=PATH` | save a viewport screenshot after a moment, then quit |
+| `--update-url=URL` | point the self-updater at another manifest (end-to-end testing; also lifts the editor/headless guards) |
+| `--update-auto` | install a found update without waiting for a click (testing) |
 | `--debug` | verbose `dlog` logging (F4 toggles at runtime) |
 | `--host` / `--join ADDR` | multiplayer skeleton smoke test (see below) |
 

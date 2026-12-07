@@ -84,14 +84,19 @@ grep -rn '^[[:space:]]*def ' game/   # MUST be empty
 
 **Run the game:** `--bspack=` loads a pack; `--auto-start` enters DRIVE;
 `--demo` self-drives (trailers/screenshots); `--debug` verbose dlog;
-`--debug-colliders` starts the collision wireframe view up.
+`--debug-colliders` starts the collision wireframe view up;
+`--update-url=` points the self-updater at another manifest (E2E testing;
+lifts the editor/headless guards) and `--update-auto` installs without a
+click.
 In-game: Esc pauses while driving, Esc backs out of every screen; F3 the
 debug overlay, F4 the verbose log, F5 the collision wireframe view.
 
 **Visual check (CLI, no editor):** the game saves its own screenshots.
-`--ui=SCREEN` (title / load / load-error / settings / pause) brings a specific screen up
+`--ui=SCREEN` (title / load / load-error / settings / pause / update)
+brings a specific screen up
 before `--shot` captures it (`load-error` re-tries a failed `--bspack=` so
-the status line shows the rejection reason); a drive HUD shot is
+the status line shows the rejection reason; `update` opens the update
+board with a synthetic manifest); a drive HUD shot is
 `--auto-start --demo` (+ `--at=X,Z[,YAW]` for a road spot — the pack spawn is
 a depot parking bay).
 
@@ -408,6 +413,15 @@ and the called job must not share a name).
   `application/config/version` in game/project.godot — bump the version
   when tagging, or the release fails on purpose. Hyphenated tags
   (`v0.7.0-beta.1`) publish as prereleases.
+  Self-updater assets: the export also emits the BARE executables
+  (the presets embed their .pck — one file is the whole game) and
+  tools/update_manifest.py writes `bs_update.json` (asset URLs, SHA-256,
+  sizes) into the release. The updater autoload fetches
+  `releases/latest/download/bs_update.json` — a plain asset download,
+  never the API — so do not hand-edit releases: a missing manifest or a
+  stale checksum means players silently stay on their version. The
+  `latest/download` shortcut only serves non-prereleases, so prerelease
+  tags never self-install onto players.
 - **pages.yml** — regenerates the gh-pages landing page on tags
   (sample.bspk stays as-is; commits as github-actions[bot]).
 
