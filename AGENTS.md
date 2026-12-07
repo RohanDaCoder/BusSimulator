@@ -64,10 +64,11 @@ pip install fonttools && python3 tools/font_build.py
 #    NOTHING that references a class_name can even parse)
 $GODOT --headless --path game --import
 
-# 2. full test suite (124 checks headless, 103 with a real --bspack:
-#    parse-every-script, BMSH/RoadNetwork units, synthetic-pack pipeline,
-#    the invalid-pack rejection battery, screen flow incl. the load-screen
-#    auto-close, app boot, drive smoke;
+# 2. full test suite (150 checks headless, 126 with a real --bspack:
+#    one suite per file under tests/ — parse-every-script, BMSH/RoadNetwork
+#    units, synthetic-pack pipeline, camera collision, the invalid-pack
+#    rejection battery, screen flow incl. the load-screen auto-close,
+#    app boot, drive smoke;
 #    exit code is meaningful — quit(1) on any failure)
 $GODOT --headless --path game res://tests/test_scene.tscn
 
@@ -240,6 +241,52 @@ design system: tokens and rules live in `ui_theme.gd`'s header comment.
   - the tooltip property is `tooltip_text` (`hint_tooltip_text` is Godot 3
     and aborts the calling function on 4.x — one such line once killed
     half a screen build silently).
+
+## 3c. File hygiene — one purpose per file, no clutter
+
+The project stays typed, modular and small-file on purpose; these rules
+keep it that way (they apply to every new file, game or test alike):
+
+- **One purpose per file, and the name says it.** A file must be
+  understandable from its name alone: `bmsh.gd` is the BMSH codec,
+  `bspk_validate.gd` the shape checks, `title_screen.gd` the title
+  screen. If a second, unrelated responsibility shows up, split the file;
+  if no honest name fits the contents, the contents are wrong. No
+  "misc"/"utils"/"common" dumping grounds — and no growing one file into
+  a copy of the whole project (the old 777-line single test_runner.gd was
+  exactly that; tests are now one suite per file, see below).
+- **No clutter.** No dead code, no commented-out blocks, no leftover
+  debug prints (`Debug.dlog` is the one logging path), no "temporary"
+  duplicates parked for later. If it is not used, delete it — git keeps
+  the history.
+- **Typed everywhere.** Parameters, returns, members and `const`s are
+  annotated; `:=` only when the right side is statically typed. Anything
+  crossing a JSON/Dictionary boundary gets an explicit type, and a
+  Variant is `typeof`-guarded before it lands in a typed var (§4). Never
+  silence a typing warning to make a line parse.
+- **Modular, scalability in mind.** Code goes in the layer that owns the
+  concept: autoloads are services only, `core/` is pure statics,
+  `scenes/` is one script per node or screen, `tools/` is build-time
+  Python. Never reach across layers — use the owning API (UI screens
+  emit signals; only ui.gd connects them, §3b).
+- **DRY.** One copy of every repeated piece: the look lives once in
+  `ui_theme.gd`, widget construction once in `ui_builder.gd`, the test
+  fixture writers once in `tests/helpers/`. Writing a second copy of
+  anything is the signal to extract and share it, not to fork it.
+- **OOP.** Behavior lives on the class that owns the data (the bus node
+  owns speed/steer/fuel and the methods that step them; BspkPack owns
+  its cache and exposes queries, not raw dicts). Polymorphism via
+  `class_name` + extends — every test suite extends `TestCase` and
+  overrides `run()`. Prefer a virtual method on the owner over a
+  type-switch at the call site; prefer composition (child nodes) over
+  reach-ins.
+- **Tests live in `game/tests/`, one suite per file.** A new test area
+  is a NEW `test_<subject>.gd` extending `TestCase` (override `run()`),
+  registered in `test_runner.gd`'s order — never appended to another
+  suite. Shared fixture builders go in `tests/helpers/` as pure-static
+  scripts, preloaded by path (no global `class_name`s for test code —
+  `TestCase` is the one exception, suites extend it). The runner itself
+  stays a pure coordinator: order, aggregate counters, exit code.
 
 ## 4. GDScript pitfalls found the hard way (4.7.2)
 
