@@ -44,6 +44,8 @@ namespace BusSimulator.Autoloads;
 /// </summary>
 public sealed partial class Updater : Node
 {
+    public static Updater Instance { get; private set; } = null!;
+
     public const string ManifestUrl =
         "https://github.com/RohanDaCoder/BusSimulator/releases/latest/download/bs_update.json";
     public const string DelayPath = "user://bs_update_delay";
@@ -96,6 +98,11 @@ public sealed partial class Updater : Node
     /// "&lt;path&gt; (deleted)" - so the swap target and the relaunch both use this.
     /// </summary>
     private string _exePath = "";
+
+    public override void _EnterTree()
+    {
+        Instance = this;
+    }
 
     public override void _Ready()
     {
