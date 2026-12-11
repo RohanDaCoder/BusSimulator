@@ -304,12 +304,15 @@ public sealed partial class ScsFixtureWriter : GodotObject
                 "model_data : .fixture.station\n{\n\tmodel: \"/model/fixture/station.pmd\"\n}\n" +
                 "}\n"));
 
-            // ---- the vehicle def chain
+            // ---- the vehicle def chain (wheel units in BOTH real-world
+            // forms: the game's own axle-INDEX offset and a float3 tuple)
             writer.AddFile("/def/vehicle/truck/fixture_bus/data.sii", Encoding.UTF8.GetBytes(
                 "SiiNunit\n{\n" +
                 "accessory_cabin_data : .fixture_bus.cabin\n{\n\text_model: \"/vehicle/truck/fixture_bus/body.pmd\"\n}\n" +
                 "accessory_interior_data : .fixture_bus.interior\n{\n\text_model: \"/vehicle/truck/fixture_bus/int.pmd\"\n}\n" +
                 "accessory_mirror_data : .fixture_bus.mirror\n{\n\text_model: \"/vehicle/truck/fixture_bus/spion.pmd\"\n}\n" +
+                "vehicle_wheel_accessory : .fixture_bus.w0\n{\n\toffset: 0\n}\n" +
+                "vehicle_wheel_accessory : .fixture_bus.w1\n{\n\toffset: (1.1, 0.55, 4.2)\n}\n" +
                 "}\n"));
 
             // ---- an AI traffic vehicle

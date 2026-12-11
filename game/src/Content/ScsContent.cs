@@ -356,18 +356,32 @@ public sealed partial class ScsContent : GodotObject, ContentSource
                         && !models.Contains(modelPath[..^4]))
                         models.Add(modelPath[..^4]);
                 }
-                // wheels: accessory_wheel units place rim/tire models
+                // wheels: vehicle_wheel_accessory units carry "offset" — the
+                // game's own defs use the axle INDEX (an int), other defs a
+                // float3 position tuple (the SII parser types tuples as
+                // arrays). Only a 3-number offset places a wheel, and no
+                // offset form may throw: an escaping exception would take
+                // the whole content load down with it.
                 if (unit.Class.Contains("wheel", StringComparison.Ordinal)
                     && unit.Attributes.TryGetValue("offset", out dynamic? offset))
                 {
-                    var o = (List<object>)offset;
-                    if (o.Count >= 3)
+                    object? boxed = offset;
+                    if (boxed is System.Collections.IEnumerable seq and not string)
                     {
-                        bool front = wheels.Count is 0 or 1;
-                        wheels.Add((new Vector3(
-                            -Convert.ToSingle(o[0]),
-                            Convert.ToSingle(o[1]),
-                            Convert.ToSingle(o[2])), 0.55f, front));
+                        var xyz = new float[3];
+                        int n = 0;
+                        foreach (var item in seq)
+                        {
+                            if (n == 3)
+                                break;
+                            xyz[n++] = Convert.ToSingle(item,
+                                System.Globalization.CultureInfo.InvariantCulture);
+                        }
+                        if (n == 3)
+                        {
+                            bool front = wheels.Count is 0 or 1;
+                            wheels.Add((new Vector3(-xyz[0], xyz[1], xyz[2]), 0.55f, front));
+                        }
                     }
                 }
             }
