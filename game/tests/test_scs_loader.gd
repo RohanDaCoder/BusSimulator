@@ -119,3 +119,14 @@ func run() -> void:
         var garbage_ok: bool = garbage.OpenDir(bad_dir)
         _check("loader: garbage archive rejected",
                         not garbage_ok and garbage.LastError() != "" and garbage.LastError() != "unknown error")
+
+        # ---- a map update under the SAME mbd path must not serve a stale
+        # extraction: the remap variant rewrites MAP.scs with two more
+        # buildings (8 instances), and a reload must see the new sectors
+        _check("loader: remap fixture writes cleanly", _write_fixture(FIXTURE, "remap") == "")
+        var remapped = ScsContent.new()
+        _check("loader: updated map re-extracts (no stale extract served)",
+                        remapped.OpenDir(ProjectSettings.globalize_path(FIXTURE))
+                        and int(remapped.GetStats().get("objects", 0)) >= 8)
+        # restore the canonical fixture for the suites that follow
+        _write_fixture(FIXTURE, "good")

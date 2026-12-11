@@ -437,6 +437,15 @@ public sealed partial class ScsFixtureWriter : GodotObject
             // reaches the road corridor and must never block the bus
             Model.Add(map, new SVector3(10, 0, 60), 0f, "station", "default", "default");
 
+            if (variant == "remap")
+            {
+                // the map-update regression fixture: the SAME mbd path with
+                // different sectors — a reload must reflect the new content,
+                // never a stale extraction
+                Model.Add(map, new SVector3(70, 0, 120), 0f, "building", "default", "default");
+                Model.Add(map, new SVector3(-60, 0, -90), 0f, "building", "default", "default");
+            }
+
             // terrain along one road (flat — the height grid samples 0)
             Terrain.Add(map, new SVector3(0, 0, 0), new SVector3(0, 0, 150),
                 "grass", 20f, 20f);

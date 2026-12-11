@@ -167,9 +167,13 @@ public sealed class ScsMapLoader
     /// </summary>
     private string ExtractMapToCache(string mbdPath)
     {
-        string mapName = Path.GetFileNameWithoutExtension(mbdPath);
         string cacheRoot = ProjectSettings.GlobalizePath("user://cache/map-extract");
-        string target = Path.Combine(cacheRoot, ScsArchiveSet.Sha256(mbdPath)[..16], "map");
+        // The key covers the mod SET, not just the mbd path: two mods with
+        // the same-named map must not share an extraction, and a changed
+        // archive set (a mod update) re-extracts instead of serving the
+        // stale sectors it extracted last time.
+        string target = Path.Combine(cacheRoot,
+            ScsArchiveSet.Sha256(mbdPath + "|" + _archives.ModHash())[..16], "map");
         string mbdDiskPath = Path.Combine(target, Path.GetFileName(mbdPath));
         if (File.Exists(mbdDiskPath))
             return mbdDiskPath; // already extracted
