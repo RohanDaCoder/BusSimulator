@@ -12,7 +12,8 @@ fetches a plain HTTPS URL that always resolves to the newest non-prerelease:
 `latest` shortcut only serves stable releases; download those by hand.)
 
 The manifest names the bare single-file executables (the export presets
-embed their .pck, so one binary IS the whole game), their SHA-256 and size,
+embed the .pck and the .NET publish output, so one binary IS the whole
+game), their SHA-256 and size,
 the release-notes URL and how many hours "Remind me later" snoozes the
 update board.
 

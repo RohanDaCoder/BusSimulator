@@ -9,8 +9,8 @@ extends Node
 ## writes that manifest with tools/update_manifest.py (asset URL, SHA-256,
 ## size, notes URL, snooze hours), so the game never talks to the API.
 ##
-## Install model (single-file swap - the export presets embed their .pck,
-## so one executable IS the whole game):
+## Install model (single-file swap - the export presets embed their .pck
+## and the .NET publish output, so one executable IS the whole game):
 ##   Windows: the running .exe is RENAMED to <exe>.old (a running exe can
 ##            be renamed, just not deleted), the staged download is copied
 ##            to the original name, and the next boot deletes the stale

@@ -75,6 +75,20 @@ jobs:
       - name: Build the C# content layer (zero warnings, warnings as errors)
         run: dotnet build game/BusSimulator.csproj
 
+      # Godot's .NET exporter checks for this exact solution file
+      # (ProjectContainsDotNet -> ProjectSlnPath). Without it the export logs
+      # "contains C# files but no solution file" and still writes an exe whose
+      # C# scripts cannot load - that is the v0.8.0 crash. The solution is
+      # gitignored (generated), so a fresh CI clone must create it here.
+      - name: Create the C# solution (required by the .NET exporter)
+        run: |
+          # Godot checks specifically for <name>.sln. CI pins .NET 8, which
+          # already defaults to the classic format; SDK 10+ would default to
+          # .slnx, and the `dotnet sln ... .sln` line below then fails loudly
+          # (do not add --format here: .NET 8 does not recognize it).
+          dotnet new sln --name BusSimulator --output game
+          dotnet sln game/BusSimulator.sln add game/BusSimulator.csproj
+
       - name: Setup Godot (.NET build) + mono export templates
         uses: chickensoft-games/setup-godot@ac93246ea68518a384c1c280a496e5989341f2f6 # v2.4.3
         with:
@@ -90,11 +104,12 @@ jobs:
           mkdir -p game/builds
           godot --headless --path game --export-release "Windows Desktop"
           godot --headless --path game --export-release "Linux"
-          # bare single-file executables for the in-game self-updater (same
-          # presets, plain output paths - the presets embed their .pck, so
-          # one executable is the whole game and can be swapped in place).
-          # NOTE: --path chdir's into the project, so output paths are
-          # PROJECT-relative (game/builds/...), not workspace-relative.
+          # Bare single-file executables for the in-game self-updater. The
+          # presets embed both the .pck and the .NET publish output
+          # (dotnet/embed_build_outputs), so one executable is the whole game
+          # and can be swapped in place. NOTE: --path chdir's into game/, so
+          # the OUTPUT arguments (builds/...) are project-relative, while the
+          # ls/test paths below are workspace-relative (game/builds/...).
           godot --headless --path game --export-release "Windows Desktop" builds/BusSimulator-Windows-x86_64.exe
           godot --headless --path game --export-release "Linux" builds/BusSimulator-Linux-x86_64
           ls -la game/builds
@@ -103,6 +118,17 @@ jobs:
           test -f game/builds/BusSimulator-Linux-x86_64.zip
           test -f game/builds/BusSimulator-Windows-x86_64.exe
           test -f game/builds/BusSimulator-Linux-x86_64
+          # The .NET payload must be INSIDE the executables. A missing .sln
+          # (or embed_build_outputs=false) still produces files, but the game
+          # crashes on the first C# script - the v0.8.0 bug. Grepping the
+          # binary proves nothing (the engine template itself contains
+          # '.dotnet-publish-manifest'); parse the embedded PCK instead.
+          python3 tools/check_export.py \
+            game/builds/BusSimulator-Windows-x86_64.exe \
+            game/builds/BusSimulator-Linux-x86_64
+          # Boot the Linux export headless: proves the C# assembly actually
+          # loads at runtime, not merely that bytes are present.
+          timeout 120 ./game/builds/BusSimulator-Linux-x86_64 --headless --quit
 
       - name: Write bs_update.json (the self-updater's manifest)
         run: |

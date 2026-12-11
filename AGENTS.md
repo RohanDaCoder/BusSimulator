@@ -355,6 +355,24 @@ keep it that way (they apply to every new file, game or test alike):
   (`.godot/mono/temp/bin`), and `project.godot`'s
   `dotnet/project/assembly_name` is what makes the runtime find it at
   all. CI order: fonts → dotnet build → import → tests.
+- **A .NET export needs two things beyond a successful `dotnet build`:**
+  `game/BusSimulator.sln` must exist (the exporter checks `ProjectSlnPath`;
+  it is generated/gitignored, so CI creates it before exporting) and the
+  desktop presets must keep `dotnet/embed_build_outputs=true`. Missing
+  either one still writes an exe, but its C# scripts cannot load and the
+  game dies with `0xC0000005` on the first `.cs` resource — the v0.8.0
+  crash. With both, the publish output is packed into the `.pck` and
+  embedded in the executable, which is what makes the updater's
+  single-file swap valid. `tools/check_export.py` parses the embedded
+  PCK and requires the publish output (`BusSimulator.dll`, the manifest
+  and the CLR): `game.yml` checks the Windows `.zip` on every push and
+  `release.yml` checks both bare executables, then boots the Linux
+  export headless to prove the assembly loads.
+- **`export_presets.cfg` is a ConfigFile — comments start with `;` only.**
+  A `#` comment silently truncates parsing of the rest of the section, so
+  `dotnet/embed_build_outputs=true` can be dropped without any error and
+  the export falls back to a sidecar `data_*` folder (a bare exe copied
+  out of it crashes). Use `;` when editing the presets by hand.
 - **Fixed 60 Hz physics:** constants tuned for the old engine's
   variable ~30 Hz frame steps can misbehave (the bus deadzone 0.08 ate
   the 60 Hz accel step 3.8/60 = 0.063 and the bus could never move).
@@ -434,8 +452,9 @@ and the called job must not share a name).
   when tagging, or the release fails on purpose. Hyphenated tags
   (`v0.7.0-beta.1`) publish as prereleases.
   Self-updater assets: the export also emits the BARE executables
-  (the presets embed their .pck — one file is the whole game) and
-  tools/update_manifest.py writes `bs_update.json` (asset URLs, SHA-256,
+  (the presets embed the .pck AND the .NET publish output — one file is
+  the whole game; see §4) and tools/update_manifest.py writes
+  `bs_update.json` (asset URLs, SHA-256,
   sizes) into the release. The updater autoload fetches
   `releases/latest/download/bs_update.json` — a plain asset download,
   never the API — so do not hand-edit releases: a missing manifest or a
