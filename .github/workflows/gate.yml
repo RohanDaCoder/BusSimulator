@@ -63,5 +63,5 @@ jobs:
       - name: Test suite (parse-every-script + units + SCS loaders/converters + app boot; exit-code gate)
         run: godot --headless --path game res://tests/test_scene.tscn
 
-      - name: No Python-style def leaked into GDScript
+      - name: No Python-style def leaked into the game scripts (GDScript-era guard)
         run: "! grep -rn '^[[:space:]]*def ' game/"
