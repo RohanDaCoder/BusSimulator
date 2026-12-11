@@ -68,11 +68,18 @@ jobs:
           pip install fonttools
           python3 tools/font_build.py
 
-      - name: Setup Godot + export templates
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build the C# content layer (zero warnings, warnings as errors)
+        run: dotnet build game/BusSimulator.csproj
+
+      - name: Setup Godot (.NET build) + mono export templates
         uses: chickensoft-games/setup-godot@ac93246ea68518a384c1c280a496e5989341f2f6 # v2.4.3
         with:
           version: ${{ env.GODOT_VERSION }}
-          use-dotnet: false
+          use-dotnet: true
           include-templates: true
 
       - name: Import project (global class cache — nothing parses without it)

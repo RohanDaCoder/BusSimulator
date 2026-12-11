@@ -382,9 +382,8 @@ The Bevy→wasm web build was removed with the Bevy engine it served.
 Reasons: a threaded wasm build needs COOP/COEP on the static host, which
 GitHub Pages does not support reliably (and non-threaded builds break
 the pack-loading worker), plus wasm audio latency. Desktop-first now:
-Linux + Windows export presets. gh-pages keeps only `sample.bspk`
-hosting (+ a landing page pointing at releases) so `--url=` and manual
-download still work — do not redeploy a web player there.
+Linux + Windows export presets. (The gh-pages landing page is gone with
+the .bspk pipeline; `--url=` now downloads a .zip of .scs archives.)
 
 ## 7. Skills library
 
