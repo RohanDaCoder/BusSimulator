@@ -69,6 +69,36 @@ public sealed partial class ScsFixtureWriter : GodotObject
         return arc.ReadAllBytes(entryPath);
     }
 
+    /// <summary>Parses a SII string and reports its units (test helper).</summary>
+    public Godot.Collections.Array ParseSii(string text)
+    {
+        var arr = new Godot.Collections.Array();
+        var sii = TruckLib.Sii.SiiFile.Load(text);
+        foreach (var unit in sii.Units)
+        {
+            var d = new Godot.Collections.Dictionary
+            {
+                ["class"] = unit.Class,
+                ["name"] = unit.Name,
+                ["attr_count"] = unit.Attributes.Count,
+            };
+            if (unit.Attributes.ContainsKey("model"))
+                d["model"] = unit.Attributes["model"].ToString();
+            arr.Add(d);
+        }
+        return arr;
+    }
+
+    /// <summary>Lists a directory of an archive (test helper).</summary>
+    public Godot.Collections.Array ListEntry(string archivePath, string path)
+    {
+        using var arc = ScsArchive.Open(archivePath);
+        var arr = new Godot.Collections.Array();
+        foreach (var entry in arc.ListDirectory(path))
+            arr.Add(entry);
+        return arr;
+    }
+
     // ------------------------------------------------------------------ models
 
     private static void FinishModel(TlModel model)
@@ -219,15 +249,15 @@ public sealed partial class ScsFixtureWriter : GodotObject
             // ---- materials + tobj + dds
             AddMat(writer, "/vehicle/truck/fixture_bus/materials/body.mat",
                 "eut2.truckpaint", "/vehicle/truck/fixture_bus/textures/livery.tobj",
-                "0.5 0.1 0.1");
+                "0.5, 0.1, 0.1");
             AddMat(writer, "/vehicle/truck/fixture_bus/materials/int.mat",
-                "eut2.dif.spec", "/vehicle/truck/fixture_bus/textures/int.tobj", "0.9 0.9 0.9");
+                "eut2.dif.spec", "/vehicle/truck/fixture_bus/textures/int.tobj", "0.9, 0.9, 0.9");
             AddMat(writer, "/model/fixture/materials/wall.mat",
-                "eut2.dif.spec", "/model/fixture/materials/wall.tobj", "1 1 1");
+                "eut2.dif.spec", "/model/fixture/materials/wall.tobj", "1.0, 1.0, 1.0");
             AddMat(writer, "/model/fixture/materials/leaf.mat",
-                "eut2.dif.spec", "/model/fixture/materials/leaf.tobj", "0.1 0.6 0.1");
+                "eut2.dif.spec", "/model/fixture/materials/leaf.tobj", "0.1, 0.6, 0.1");
             AddMat(writer, "/vehicle/ai/fixture_car/car.mat",
-                "eut2.dif.spec", "/vehicle/ai/fixture_car/car.tobj", "0.2 0.2 0.8");
+                "eut2.dif.spec", "/vehicle/ai/fixture_car/car.tobj", "0.2, 0.2, 0.8");
             AddTobj(writer, "/vehicle/truck/fixture_bus/textures/livery.tobj",
                 "/vehicle/truck/fixture_bus/textures/livery.dds");
             AddTobj(writer, "/vehicle/truck/fixture_bus/textures/int.tobj",
@@ -282,12 +312,32 @@ public sealed partial class ScsFixtureWriter : GodotObject
 
         // the REAL-WORLD QUIRKS: split directory listing fragments + a
         // duplicated file entry (the BSN ASSETS packs ship both)
+        writer.AddDirectoryFragment("/", "*model\n*vehicle\n*def");
+        writer.AddDirectoryFragment("/model", "*fixture");
+        writer.AddDirectoryFragment("/model/fixture", "props.sii");
+        writer.AddDirectoryFragment("/vehicle/truck/fixture_bus",
+            "body.pmd\nbody.pmg\nbody.pmc\nint.pmd\nint.pmg\nspion.pmd\nspion.pmg");
+        writer.AddDirectoryFragment("/vehicle/truck/fixture_bus", "*materials\n*textures");
+        writer.AddDirectoryFragment("/vehicle/truck/fixture_bus/materials",
+            "body.mat\nint.mat");
+        writer.AddDirectoryFragment("/vehicle/truck/fixture_bus/textures",
+            "livery.tobj\nlivery.dds\nint.tobj\nint.dds");
+        writer.AddDirectoryFragment("/def/vehicle/truck/fixture_bus", "data.sii");
+        writer.AddDirectoryFragment("/vehicle/ai", "*fixture_car");
+        writer.AddDirectoryFragment("/vehicle/ai/fixture_car",
+            "car.pmd\ncar.pmg\ncar.mat\n*textures");
         writer.AddDirectoryFragment("/vehicle", "*truck\n*ai");
         writer.AddDirectoryFragment("/vehicle", "*upgrade");
         writer.AddDirectoryFragment("/vehicle/truck", "*fixture_bus");
-        writer.AddDirectoryFragment("/model", "*fixture");
-        writer.AddDuplicateFile("/model/fixture/props.sii",
-            Encoding.UTF8.GetBytes("SiiNunit\n{\n}\n")); // shadowed by the real one
+        writer.AddDirectoryFragment("/def", "*vehicle");
+        writer.AddDirectoryFragment("/def/vehicle", "*truck");
+        writer.AddDirectoryFragment("/def/vehicle/truck", "fixture_traffic.sii");
+        writer.AddDirectoryFragment("/def/vehicle/truck", "*fixture_bus");
+        // duplicate FILE entry: the reader must take the LAST occurrence
+        // (asserted by the loader tests) instead of crashing on the open
+        writer.AddFile("/dup/probe.bin", Encoding.UTF8.GetBytes("first"));
+        writer.AddDuplicateFile("/dup/probe.bin", Encoding.UTF8.GetBytes("last"));
+        writer.AddDirectoryFragment("/dup", "probe.bin");
 
         return writer.ToBytes();
     }
@@ -357,11 +407,11 @@ public sealed partial class ScsFixtureWriter : GodotObject
             Road.Add(map, new SVector3(-150, 0, 0), new SVector3(0, 0, 0), "twoway");
 
             // static models: buildings around the road + a tree
-            Model.Add(map, new SVector3(20, 0, 30), 0f, "fixture.building", "default", "default");
-            Model.Add(map, new SVector3(40, 0, 80), 0f, "fixture.building", "default", "default");
-            Model.Add(map, new SVector3(-30, 0, -60), 0f, "fixture.building", "default", "default");
-            Model.Add(map, new SVector3(10, 0, 60), 0f, "fixture.tree", "default", "default");
-            Model.Add(map, new SVector3(60, 0, -20), 0f, "fixture.tree", "default", "default");
+            Model.Add(map, new SVector3(20, 0, 30), 0f, "building", "default", "default");
+            Model.Add(map, new SVector3(40, 0, 80), 0f, "building", "default", "default");
+            Model.Add(map, new SVector3(-30, 0, -60), 0f, "building", "default", "default");
+            Model.Add(map, new SVector3(10, 0, 60), 0f, "tree", "default", "default");
+            Model.Add(map, new SVector3(60, 0, -20), 0f, "tree", "default", "default");
 
             // terrain along one road (flat — the height grid samples 0)
             Terrain.Add(map, new SVector3(0, 0, 0), new SVector3(0, 0, 150),

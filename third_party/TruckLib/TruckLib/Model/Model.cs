@@ -288,7 +288,11 @@ namespace TruckLib.Model
             w.Write(Parts.Sum(x => x.Pieces.Count)); // TODO: Why is the pmd piece count different from the pmg piece count?
             w.Write(Variants.Count);
             w.Write(Parts.Count);
-            w.Write(Parts.Count); // attribs count
+            // BSN patch: upstream wrote Parts.Count here, but the attribs
+            // header/values sections below contain Variants[0].Attributes
+            // entries — a part-count here desynchronized every following
+            // section (truncated material paths on round-trip).
+            w.Write(Variants.Count > 0 ? Variants[0].Attributes.Count : 0);
 
             byte[] lookNames = WriteToByteArray((_w) =>
             {

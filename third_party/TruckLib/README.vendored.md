@@ -48,4 +48,10 @@ Upstream folders NOT vendored: `Samples/`, `TruckLibTests/`, `docfx/`.
    and texture objects live inside .scs archives and must be readable
    without temporary files on disk.
 
+4. `TruckLib/Model/Model.cs` (WritePmd) — upstream wrote `Parts.Count` into
+   the header's attribs-count field while the sections below contain
+   `Variants[0].Attributes` entries; the desynchronizing count corrupted
+   every following section (material paths truncated on write/read
+   round-trip). The patch writes the actual attribute count.
+
 No other source file was modified.

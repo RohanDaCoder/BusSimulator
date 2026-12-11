@@ -91,7 +91,7 @@ public sealed class MaterialConverter
 
         if (mf.Attributes.TryGetValue("diffuse", out dynamic? diffuse))
         {
-            var rgb = (List<object>)diffuse;
+            var rgb = AsFloatList(diffuse);
             if (rgb.Count >= 3)
             {
                 float r = Convert.ToSingle(rgb[0]);
@@ -109,6 +109,32 @@ public sealed class MaterialConverter
 
         ApplyEffect(mat, mf.Effect);
         ApplySpecular(mat, mf);
+    }
+
+    /// <summary>SII parsers hand tuples over as lists or raw strings; both
+    /// carry three floats for a color attribute.</summary>
+    private static List<float> AsFloatList(dynamic value)
+    {
+        var result = new List<float>();
+        if (value is string text)
+        {
+            foreach (string part in text.Split(',', StringSplitOptions.TrimEntries))
+                if (float.TryParse(part, System.Globalization.CultureInfo.InvariantCulture, out float f))
+                    result.Add(f);
+        }
+        else
+        {
+            foreach (object? item in (System.Collections.IEnumerable)value)
+            {
+                if (item is null) continue;
+                if (item is float f)
+                    result.Add(f);
+                else if (float.TryParse(item.ToString(),
+                        System.Globalization.CultureInfo.InvariantCulture, out float parsed))
+                    result.Add(parsed);
+            }
+        }
+        return result;
     }
 
     private static void ApplyEffect(StandardMaterial3D mat, string effect)

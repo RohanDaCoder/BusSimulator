@@ -119,6 +119,7 @@ public sealed class ZipScsArchive : ScsArchive
             string rest = full[prefix.Length..];
             if (rest.Length == 0) continue;
             int slash = rest.IndexOf('/');
+            if (slash == 0) continue;
             if (slash == -1)
             {
                 if (e.Name.Length > 0) outNames.Add(rest);
@@ -186,10 +187,15 @@ public sealed class HashFsArchive : ScsArchive
 
     public override List<string> ListDirectory(string path)
     {
-        var (subdirs, files) = _reader.GetDirectoryListing(path);
+        // returnAbsolute: false — bare names, matching the ZIP archive
+        var (subdirs, files) = _reader.GetDirectoryListing(path, false, false);
         var merged = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var d in subdirs) merged.Add("*" + d.TrimEnd('/'));
-        foreach (var f in files) merged.Add(f);
+        foreach (var d in subdirs)
+            if (d.TrimEnd('/').Length > 0)
+                merged.Add("*" + d.TrimEnd('/'));
+        foreach (var f in files)
+            if (f.Length > 0)
+                merged.Add(f);
         return merged.ToList();
     }
 

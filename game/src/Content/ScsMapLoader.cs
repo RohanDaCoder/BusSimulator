@@ -127,9 +127,8 @@ public sealed class ScsMapLoader
                 return false;
             }
 
-            string extractDir = ExtractMapToCache(mbd);
-            var map = TruckLib.ScsMap.Map.Open(Path.Combine(extractDir,
-                Path.GetFileName(mbd)));
+            string mbdDiskPath = ExtractMapToCache(mbd);
+            var map = TruckLib.ScsMap.Map.Open(mbdDiskPath);
             MapName = map.Name;
             ConvertMap(map);
             GD.Print($"[scs/map] map '{MapName}' (v{DetectedMapVersion}): " +
@@ -171,18 +170,17 @@ public sealed class ScsMapLoader
         string mapName = Path.GetFileNameWithoutExtension(mbdPath);
         string cacheRoot = ProjectSettings.GlobalizePath("user://cache/map-extract");
         string target = Path.Combine(cacheRoot, ScsArchiveSet.Sha256(mbdPath)[..16], "map");
-        if (File.Exists(Path.Combine(target, mapName, mapName + ".base")))
-            return Path.Combine(target, Path.GetFileName(mbdPath)); // already extracted
+        string mbdDiskPath = Path.Combine(target, Path.GetFileName(mbdPath));
+        if (File.Exists(mbdDiskPath))
+            return mbdDiskPath; // already extracted
 
         Directory.CreateDirectory(target);
-        int extracted = 0;
         foreach (var arc in _archives.Archives)
         {
             foreach (var entry in arc.ListDirectory("map"))
-                extracted += ExtractTree(arc, "map", entry, target);
+                ExtractTree(arc, "map", entry, target);
         }
-        _ = extracted;
-        return Path.Combine(target, Path.GetFileName(mbdPath));
+        return mbdDiskPath;
     }
 
     private int ExtractTree(ScsArchive arc, string parent, string entryName, string target)
@@ -306,15 +304,21 @@ public sealed class ScsMapLoader
                         string path = modelPath?.ToString() ?? "";
                         if (path.EndsWith(".pmd", StringComparison.OrdinalIgnoreCase))
                         {
-                            // unit names are ".directory.name" — the map token
-                            // carries "directory.name"
-                            units[unit.Name.TrimStart('.')] = path[..^4];
+                            // unit names are ".directory.name"; map items
+                            // reference the SHORT name (tokens cannot contain
+                            // dots) — register both, short wins collisions
+                            string full = unit.Name.TrimStart('.');
+                            units[full] = path[..^4];
+                            int lastDot = full.LastIndexOf('.');
+                            if (lastDot >= 0)
+                                units[full[(lastDot + 1)..]] = path[..^4];
                         }
                     }
                 }
                 catch (Exception ex) when (ex is FormatException or FileNotFoundException)
                 {
                     // an unparseable definition file only loses its own models
+                    Log($"model definition '{dir}/{entry}' unreadable: {ex.Message}");
                 }
             }
         }
