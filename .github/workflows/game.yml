@@ -66,13 +66,20 @@ jobs:
       - name: Build the C# content layer (zero warnings, warnings as errors)
         run: dotnet build game/BusSimulator.csproj
 
-      # Same requirement as release.yml: Godot's .NET exporter only publishes
-      # the C# assembly when game/BusSimulator.sln exists (it is generated and
-      # gitignored). Without it the export still writes an exe, but the game
-      # dies with 0xC0000005 on the first C# script - the v0.8.0 bug.
+      # Same requirement as release.yml: Godot checks File.Exists() for
+      # game/BusSimulator.sln and refuses to publish the C# assembly
+      # otherwise. Do NOT use `dotnet new sln`: when the runner shares one
+      # dotnet root between SDKs, the newest template pack wins and emits
+      # .slnx, which Godot cannot see. The classic header is enough;
+      # `dotnet sln add` fills in the project and configuration sections.
       - name: Create the C# solution (required by the .NET exporter)
         run: |
-          dotnet new sln --name BusSimulator --output game
+          printf '%s\n' \
+            'Microsoft Visual Studio Solution File, Format Version 12.00' \
+            '# Visual Studio Version 17' \
+            'VisualStudioVersion = 17.0.31903.59' \
+            'MinimumVisualStudioVersion = 10.0.40219.1' \
+            > game/BusSimulator.sln
           dotnet sln game/BusSimulator.sln add game/BusSimulator.csproj
 
       - name: Setup Godot (.NET build) + mono export templates
