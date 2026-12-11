@@ -1,13 +1,19 @@
 name: game
 
-# CI for trunk pushes and PRs: the shared test gate (see gate.yml).
-# Releases are NOT here — pushing a v* tag runs release.yml instead, which
-# re-runs this gate and then exports + publishes. Keep it that way: trunk CI
-# stays cheap, release work only runs on tags.
+# CI for every branch push and every PR: the shared test gate (see gate.yml)
+# plus, on pushes only, a Windows Desktop export so every commit ships a
+# runnable binary as a run artifact. Releases are NOT here — pushing a v* tag
+# runs release.yml instead, which re-runs the gate and then exports + publishes
+# both platforms. Keep it that way: releases only ever come from tags.
+#
+# PRs gate the merge commit but skip the export: the head commit's export
+# already ran on its own push, so a PR never double-builds.
 
 on:
   push:
-    branches: [main]
+    # every branch; a branches filter also keeps tag pushes out of this
+    # workflow — release.yml owns tags
+    branches: ['**']
   pull_request:
 
 permissions: {}
@@ -16,9 +22,73 @@ concurrency:
   group: game-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  GODOT_VERSION: "4.7.2"
+
 jobs:
   gate:
     # calls gate.yml's "test" job — renders as "gate / test" on the run page
     uses: ./.github/workflows/gate.yml
     permissions:
       contents: read
+
+  export-windows:
+    # "every commit ships a Windows binary": the Windows Desktop preset's
+    # .zip, uploaded as a run artifact. Pushes only — pull_request gates the
+    # merge commit; the head commit's binary already exists from its push.
+    #
+    # Mirrors release.yml's export job (Windows-only subset, no bare .exe —
+    # the self-updater manifest only exists on releases). Keep the shared
+    # steps in sync with it.
+    needs: gate
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Build UI fonts (generated, never committed)
+        run: |
+          pip install fonttools
+          python3 tools/font_build.py
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build the C# content layer (zero warnings, warnings as errors)
+        run: dotnet build game/BusSimulator.csproj
+
+      - name: Setup Godot (.NET build) + mono export templates
+        uses: chickensoft-games/setup-godot@ac93246ea68518a384c1c280a496e5989341f2f6 # v2.4.3
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          use-dotnet: true
+          include-templates: true
+
+      - name: Import project (global class cache — nothing parses without it)
+        run: godot --headless --path game --import
+
+      # --path chdir's into the project, so the preset's export path
+      # (builds/BusSimulator-Windows-x86_64.zip) lands at game/builds/.
+      - name: Export Windows Desktop
+        run: |
+          mkdir -p game/builds
+          godot --headless --path game --export-release "Windows Desktop"
+          ls -la game/builds
+          # fail loudly instead of uploading a half-built artifact
+          test -f game/builds/BusSimulator-Windows-x86_64.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BusSimulator-Windows-x86_64
+          path: game/builds/BusSimulator-Windows-x86_64.zip
+          if-no-files-found: error
+          retention-days: 7
