@@ -1,0 +1,35 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+
+  <!--
+    BusSimulator — the C# content layer.
+
+    Godot 4.7.2 .NET, net8.0. The GDScript game code (autoloads, scenes,
+    tests) is unchanged in spirit; this project adds the SCS content layer:
+    the ContentSource interface and its ScsContent implementation (ZIP +
+    HashFS archives, the TruckLib-backed PMD/PMG/TOBJ/DDS/map converters and
+    the user:// cache), which the GDScript world/bus/traffic builders consume.
+
+    TruckLib is vendored under third_party/ (GPL-2.0) — see
+    third_party/TruckLib/README.vendored.md and docs/CONTENT.md.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- Android exports build against .NET 9 (Godot's mono runtime for
+         android targets it); see docs/CONTENT.md's Android plan -->
+    <TargetFramework Condition="'$(GodotTargetPlatform)' == 'android'">net9.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RootNamespace>BusSimulator</RootNamespace>
+    <Nullable>enable</Nullable>
+    <!-- zero warnings: the game code treats warnings as errors (vendored
+         TruckLib is excluded from this via its own csproj settings) -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningLevel>5</WarningLevel>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../third_party/TruckLib/TruckLib/TruckLib.csproj" />
+    <ProjectReference Include="../third_party/TruckLib/TruckLib.HashFs/TruckLib.HashFs.csproj" />
+  </ItemGroup>
+
+</Project>

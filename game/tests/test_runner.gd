@@ -1,10 +1,10 @@
 extends Node
 ## Headless test coordinator (CI gate) — booted as a SCENE, not via --script:
 ##   godot --headless --path game res://tests/test_scene.tscn
-## Full pipeline with a real pack (not committed — build one with
-## tools/bussid_pack.py first):
+## Full pipeline with a real content set (not committed — put the .scs
+## archives in a directory with a gameplay.json sidecar first):
 ##   godot --headless --path game res://tests/test_scene.tscn -- \
-##       --bspack=/path/to/pack.bspk
+##       --scs=/path/to/content-dir
 ##
 ## Why a scene and not `--script`: --script mode parses before the global
 ## class_name cache and autoload names are registered, so half the project
@@ -18,35 +18,34 @@ extends Node
 ## exit non-zero by themselves (see the godot-gdscript-headless-testing
 ## skill).
 
-# Order matters: test_pack_pipeline writes user://test_fixture.bspk, the
-# camera / UI / boot suites read it, and test_invalid_packs writes the
-# garbage file the UI flow re-tries. With a real --bspack the integration
-# suite replaces the UI flow + fixture boot (a pack is already loaded).
+# Order matters: test_scs_loader writes the user://scs_fixture content sets
+# the camera / collision / converters / UI / boot suites read.
 const ALWAYS: Array = [
 	preload("res://tests/test_parse_all.gd"),
-	preload("res://tests/test_bmsh.gd"),
 	preload("res://tests/test_road_network.gd"),
-	preload("res://tests/test_pack_pipeline.gd"),
+	preload("res://tests/test_scs_loader.gd"),
+	preload("res://tests/test_scs_converters.gd"),
 	preload("res://tests/test_camera_collision.gd"),
 	preload("res://tests/test_collision_model.gd"),
-	preload("res://tests/test_invalid_packs.gd"),
 	preload("res://tests/test_updater.gd"),
 ]
-const WITHOUT_PACK: Array = [
+const WITHOUT_CONTENT: Array = [
 	# UI flow first (screens, focus, auto-close of the load screen),
 	# then the fixture app boot for the drive pipeline
 	preload("res://tests/test_ui_flow.gd"),
 	preload("res://tests/test_app_boot.gd"),
 ]
-const WITH_PACK: Array = [
-	preload("res://tests/test_real_pack.gd"),
+const WITH_CONTENT: Array = [
+	# the real-content integration suite: swap the synthetic fixture for
+	# the player's own .scs set (--scs=)
+	preload("res://tests/test_scs_real.gd"),
 ]
 
 
 func _ready() -> void:
 	var order := ALWAYS.duplicate()
 	order.append_array(
-		WITH_PACK if Game.arg_value("--bspack=") != "" else WITHOUT_PACK
+		WITH_CONTENT if Game.arg_value("--scs=") != "" else WITHOUT_CONTENT
 	)
 	var checks := 0
 	var fails := 0

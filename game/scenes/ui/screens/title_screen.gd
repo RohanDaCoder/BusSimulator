@@ -5,7 +5,7 @@ extends Control
 ## Settings / Quit). The world behind it stays visible; the board never
 ## covers the depot.
 ##
-## The screen is stateless otherwise: refresh() refills it from Game.pack,
+## The screen is stateless otherwise: refresh() refills it from Game.content,
 ## opened() (re)plays the roll sign and puts keyboard focus where the next
 ## action is - Drive when a pack can drive, Load Content when it cannot.
 
@@ -78,7 +78,7 @@ func _build() -> void:
         var menu := UiBuilder.vcol(vb, 8)
         menu.name = "Menu"
         drive_button = UiBuilder.menu_button(menu, "Drive")
-        drive_button.tooltip_text = "Load a .bspk resource pack first"
+        drive_button.tooltip_text = "Load a content directory of .scs archives first"
         drive_button.pressed.connect(func() -> void: drive_requested.emit())
         load_button = UiBuilder.menu_button(menu, "Load Content…")
         load_button.pressed.connect(func() -> void: load_requested.emit())
@@ -111,8 +111,8 @@ func _build() -> void:
         warn_label.visible = false
 
         explainer_label = UiBuilder.label(vb, "The engine ships no content — no map, no bus, no sounds. " \
-                        + "Build a .bspk resource pack from your own XAPK with tools/bussid_pack.py, " \
-                        + "or load one from Load Content…", "Body")
+                        + "Point Load Content… at a directory of .scs mod archives (ETS2 1.48, " \
+                        + "map format 898) plus its gameplay.json sidecar — see docs/CONTENT.md.", "Body")
         explainer_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
         explainer_label.custom_minimum_size = Vector2(380, 84)
 
@@ -124,34 +124,32 @@ func _build() -> void:
         refresh()
 
 
-## Refill the board from the loaded pack (or explain the zero-content model).
+## Refill the board from the loaded content (or explain the zero-content model).
 func refresh() -> void:
         if drive_button == null:
                 return
-        var p = Game.pack
-        var loaded := p != null
+        var c = Game.content
+        var loaded := c != null
         manifest_box.visible = loaded
         explainer_label.visible = not loaded
         if loaded:
-                UiBuilder.set_text(manifest_rows[0].value, str(p.manifest.get("name", "?")))
-                var bus_name := str(p.bus_name())
+                var stats: Dictionary = c.GetStats()
+                UiBuilder.set_text(manifest_rows[0].value, str(c.SourcePath()).get_file().capitalize())
+                var bus_name := str(c.BusName())
                 UiBuilder.set_text(manifest_rows[1].value, bus_name if bus_name != "" else "—")
-                UiBuilder.set_text(manifest_rows[2].value, str(p.map_name()))
-                var instances: int = (p.map.get("instances", []) as Array).size()
-                var n_stops: int = (BspkPack.map_list(p.map, "stops", "haltes") as Array).size()
-                var n_fuel: int = (BspkPack.map_list(p.map, "fuel_stations", "spbu") as Array).size()
-                UiBuilder.set_text(manifest_rows[3].value, Fmt.thousands(instances))
-                UiBuilder.set_text(manifest_rows[4].value, str(n_stops))
-                UiBuilder.set_text(manifest_rows[5].value, str(n_fuel))
-                if not p.has_bus:
+                UiBuilder.set_text(manifest_rows[2].value, str(c.MapName()))
+                UiBuilder.set_text(manifest_rows[3].value, Fmt.thousands(int(stats.get("objects", 0))))
+                UiBuilder.set_text(manifest_rows[4].value, str(stats.get("stops", 0)))
+                UiBuilder.set_text(manifest_rows[5].value, str(stats.get("fuel", 0)))
+                if not c.HasBus():
                         warn_label.visible = true
-                        UiBuilder.set_text(warn_label, "This pack has no bus — rebuild it with tools/bussid_pack.py.")
-                elif not p.has_scene():
+                        UiBuilder.set_text(warn_label, "This content set has no bus — its vehicle models are missing from the archives.")
+                elif not c.HasScene():
                         warn_label.visible = true
-                        UiBuilder.set_text(warn_label, "This pack has no map — rebuild with bussid_pack.py 0.5 or newer.")
+                        UiBuilder.set_text(warn_label, "This content set has no readable map — the map .scs archive is missing or its format version is not 898.")
                 else:
                         warn_label.visible = false
-                UiBuilder.set_text(led_label, str(p.map_name()).to_upper())
+                UiBuilder.set_text(led_label, str(c.MapName()).to_upper())
         else:
                 warn_label.visible = false
                 UiBuilder.set_text(led_label, "NO CONTENT LOADED")
@@ -184,7 +182,7 @@ func roll_led() -> void:
                         .set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
-## A pack-load failure from outside this screen (a --bspack= that failed at
+## A pack-load failure from outside this screen (a --scs= that failed at
 ## boot): show the reason persistently — the toast alone is too short-lived
 ## for a message the player may need to read twice.
 func show_warning(text: String) -> void:

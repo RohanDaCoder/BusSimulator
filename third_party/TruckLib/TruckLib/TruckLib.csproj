@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Vendored from sk-zk/TruckLib at cec604956d8df53be9fcdc7351b7fcdf76ac25ff
+       (the last commit of the map-format-898 / ETS2 1.47-1.48 era). See
+       README.vendored.md for provenance and the local adjustments. -->
+  <PropertyGroup>
+    <!-- Local adjustment: retargeted from net6.0 to net8.0 (the Godot 4.7.2
+         .NET project targets net8.0). No source changes were needed. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <!-- Local adjustment: vendored upstream code builds warning-free; the
+         obsolete-member warnings come from upstream's own internal use and are
+         suppressed so the combined build stays at zero warnings. -->
+    <NoWarn>CS0612;CS0414;CS0618</NoWarn>
+    <RootNamespace>TruckLib</RootNamespace>
+    <VerifyResolvedSdkPath>false</VerifyResolvedSdkPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Local adjustment: dropped the unused Microsoft.CodeAnalysis.Common and
+         System.Numerics.Vectors package references (no source file uses them,
+         System.Numerics is part of the net8.0 base library). -->
+    <PackageReference Include="Microsoft.CSharp" Version="4.7.0" />
+  </ItemGroup>
+
+</Project>

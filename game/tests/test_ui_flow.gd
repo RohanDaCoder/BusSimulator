@@ -7,8 +7,8 @@ extends TestCase
 func run() -> void:
 	print("=== ui flow (screens + auto-close) ===")
 	# fresh-boot equivalent for the no-content title checks (a local
-	# user:// may remember the last pack and autoload it at boot)
-	Game.pack = null
+	# user:// may remember the last content and autoload it at boot)
+	Game.content = null
 	Game.auto_start = false
 	var main: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	await get_tree().process_frame
@@ -23,7 +23,7 @@ func run() -> void:
 	_check("ui: title visible in MENU", ui.title_screen.visible)
 	_check("ui: drive hud hidden in MENU", not ui.drive_hud.visible)
 	_check("ui: title explains the no-content state", ui.title_screen.explainer_label.visible)
-	_check("ui: drive disabled without a pack", ui.title_screen.drive_button.disabled)
+	_check("ui: drive disabled without content", ui.title_screen.drive_button.disabled)
 
 	# the load screen opens on top of the title and keeps focus on the path
 	ui.open_load()
@@ -32,23 +32,23 @@ func run() -> void:
 	_check("ui: title hidden behind the load screen", not ui.title_screen.visible)
 
 	# a FAILED load keeps the screen open with the reason — the player
-	# fixes the path and tries another pack (never a crash)
-	var bad := ProjectSettings.globalize_path("user://invalid_garbage.bspk")
-	_check("ui: invalid pack rejected from the loader", not Game.load_pack_path(bad))
+	# fixes the path and tries another directory (never a crash)
+	var bad := ProjectSettings.globalize_path("user://scs_fixture_badsidecar")
+	_check("ui: invalid content rejected from the loader", not Game.load_content_path(bad))
 	await get_tree().process_frame
 	_check("ui: load screen stays open on failure", ui.load_screen.visible)
 	_check("ui: failure reason shown in the status line", ui.load_screen.status_label.text != "")
 
 	# a successful load closes the load screen AUTOMATICALLY and unlocks
 	# Drive on the title screen
-	var fixture := ProjectSettings.globalize_path("user://test_fixture.bspk")
-	_check("ui: fixture pack loads from the loader", Game.load_pack_path(fixture))
+	var fixture := ProjectSettings.globalize_path("user://scs_fixture")
+	_check("ui: fixture content loads from the loader", Game.load_content_path(fixture))
 	await get_tree().process_frame
 	_check("ui: load screen auto-closed after a load", not ui.load_screen.visible)
 	_check("ui: title back after the load", ui.title_screen.visible)
 	_check("ui: drive unlocked after a load", not ui.title_screen.drive_button.disabled)
-	_check("ui: title manifest shows the pack", ui.title_screen.manifest_rows[0].value.text == "Synthetic Test Pack")
-	_check("ui: money formatted with the pack currency", Game.fmt_money(60000) == "$ 60,000")
+	_check("ui: title manifest shows the map", ui.title_screen.manifest_rows[2].value.text == "fixture")
+	_check("ui: money formatted with the content currency", Game.fmt_money(60000) == "$ 60,000")
 
 	# pause: Esc freezes the world, the pause board comes up, Esc resumes
 	Game.set_state(Game.State.DRIVE)

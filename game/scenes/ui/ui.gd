@@ -84,7 +84,7 @@ func _ready() -> void:
         update_screen.closed.connect(close_update)
 
         Game.state_changed.connect(_on_state_changed)
-        Game.pack_changed.connect(_on_pack_changed)
+        Game.content_changed.connect(_on_pack_changed)
         # the launch check answers whenever the manifest arrives: open the
         # board on it, and surface a background install failure the player
         # closed the board over as a toast

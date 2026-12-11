@@ -46,8 +46,9 @@ GUI is never needed and never to be opened by an agent.
 Every workflow below is a shell command. Godot 4.7.2 stable is pinned:
 
 ```sh
-GODOT=Godot_v4.7.2-stable_linux.x86_64   # download once:
-# https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+GODOT=Godot_v4.7.2-stable_mono_linux.x86_64   # download once (the .NET build:
+# the C# content layer needs the mono runtime — the plain build cannot run it):
+# https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_mono_linux_x86_64.zip
 ```
 
 **After any script change, run the checks in this order:**
@@ -64,25 +65,29 @@ pip install fonttools && python3 tools/font_build.py
 #    NOTHING that references a class_name can even parse)
 $GODOT --headless --path game --import
 
-# 2. full test suite (171 checks headless, 152 with a real --bspack:
-#    one suite per file under tests/ — parse-every-script, BMSH/RoadNetwork
-#    units, synthetic-pack pipeline, camera collision, the collision model
-#    (height band, furniture/footprint filters, the F5 view), the
-#    invalid-pack rejection battery, screen flow incl. the load-screen
-#    auto-close, app boot, drive smoke;
+# 1b. the C# content layer (TruckLib is vendored; only godot.net.sdk comes
+#     from NuGet — a plain clone builds offline after the first restore):
+dotnet build game/BusSimulator.csproj
+
+# 2. full test suite (190 checks headless: one suite per file under tests/ —
+#    parse-every-script, RoadNetwork units incl. the deterministic traffic
+#    LCG, the SCS loader battery (union index, duplicate hash, missing dir,
+#    bad version), the asset converters (PMD/PMG, MAT/TOBJ/BC1 DDS, PMC
+#    collision, the user:// cache), camera collision, the collision model,
+#    screen flow incl. the load-screen auto-close, app boot + drive smoke;
 #    exit code is meaningful — quit(1) on any failure)
 $GODOT --headless --path game res://tests/test_scene.tscn
 
-# 3. with a real pack (not committed — see zero content): the hosted sample
-#    is THE pack for pack-dependent testing — download it once and use it:
-curl -L -o sample.bspk https://rohandacoder.github.io/BusSimulator/sample.bspk
-$GODOT --headless --path game res://tests/test_scene.tscn -- --bspack=/path/to/sample.bspk
+# 3. with real content (not committed — see zero content): a directory of
+#    .scs archives + gameplay.json; the BSN file list lives at
+#    https://aramit.org/manifest.json (verify sizes/hashes, never commit):
+$GODOT --headless --path game res://tests/test_scene.tscn -- --scs=/path/to/content
 
 # 4. grep for the def trap before committing (see pitfalls):
 grep -rn '^[[:space:]]*def ' game/   # MUST be empty
 ```
 
-**Run the game:** `--bspack=` loads a pack; `--auto-start` enters DRIVE;
+**Run the game:** `--scs=` loads a content directory; `--auto-start` enters DRIVE;
 `--demo` self-drives (trailers/screenshots); `--debug` verbose dlog;
 `--debug-colliders` starts the collision wireframe view up;
 `--update-url=` points the self-updater at another manifest (E2E testing;
@@ -94,7 +99,7 @@ debug overlay, F4 the verbose log, F5 the collision wireframe view.
 **Visual check (CLI, no editor):** the game saves its own screenshots.
 `--ui=SCREEN` (title / load / load-error / settings / pause / update)
 brings a specific screen up
-before `--shot` captures it (`load-error` re-tries a failed `--bspack=` so
+before `--shot` captures it (`load-error` re-tries a failed `--scs=` so
 the status line shows the rejection reason; `update` opens the update
 board with a synthetic manifest); a drive HUD shot is
 `--auto-start --demo` (+ `--at=X,Z[,YAW]` for a road spot — the pack spawn is
@@ -103,10 +108,10 @@ a depot parking bay).
 ```sh
 Xvfb :99 -screen 0 1280x720x24 &
 DISPLAY=:99 $GODOT --path game --rendering-method gl_compatibility \
-    --rendering-driver opengl3 -- --bspack=pack.bspk --auto-start --demo \
+    --rendering-driver opengl3 -- --scs=/path/to/content --auto-start --demo \
     --at=160,-697,1.5708 --debug --shot=/tmp/shot.png
 DISPLAY=:99 $GODOT --path game --rendering-method gl_compatibility \
-    --rendering-driver opengl3 -- --bspack=pack.bspk --ui=load \
+    --rendering-driver opengl3 -- --scs=/path/to/content --ui=load \
     --shot=/tmp/load.png
 ```
 
@@ -122,13 +127,14 @@ first (CI's setup-godot step does this for you), then
 ## 2. Zero content (reVC model) — unchanged from the old engine
 
 The engine ships **no bus, no map, no sound, no gameplay numbers**.
-Everything comes from a `.bspk` pack the PLAYER builds from THEIR OWN
-XAPK: `tools/bussid_pack.py` (≥ 0.6, format 2 — **docs/PACK_SPEC.md is the
-full, authoritative format specification**; canonical keys are English,
-`haltes`/`spbu` are accepted legacy aliases). `*.bspk` is never committed;
-CI never needs one (the test scene writes a synthetic STORED zip itself and
-drives the whole pipeline with it). The hosted `sample.bspk` lives on
-gh-pages for `--url=` and manual testing.
+Everything comes from a CONTENT DIRECTORY of `.scs` archives the PLAYER
+provides (ETS2 1.48 / map format 898 — **docs/CONTENT.md is the full,
+authoritative documentation**: the loader, the gameplay.json sidecar, the
+cache, licensing and the Android plan). Content is never committed; CI
+never needs any (the test scene generates a complete synthetic SCS content
+set in code — a v898 map ZIP, a HashFS assets archive with real-world
+quirks, models, textures, defs, sidecar — and drives the whole pipeline
+with it).
 
 ## 3. Architecture (invariants carried over from the old engine)
 
@@ -145,17 +151,16 @@ The bugs these rules fixed once already — they stay fixed:
   passengers, dwell…` — BusState parity). Services (config, state
   machine, pack) live on autoloads. This split is deliberate: the bus is
   the future `MultiplayerSynchronizer` target.
-- **Coordinates: Unity is left-handed, the engine right-handed.** The
-  packer exports meshes with X negated and winding reversed for Bevy
-  (CCW); Godot renders CW fronts, so `Bmsh.parse` flips the winding one
-  more time — and flips UV V (`v' = 1 - v`: Unity's UV origin is
-  bottom-left, the engine's is top-left; the packer's image X pre-mirror
-  is the other half of the same convention).
-  `BspkPack.to_transform` mirrors X and conjugates the
-  quaternion. Never hand-mirror in gameplay code — always go through
-  these two functions. (The pack format is three modules:
-  `BspkPack` container/loader, `BspkValidate` shape checks, `Bmsh`
-  binary codec — plus `Fmt` for the English number formatting.)
+- **Coordinates: SCS/ETS2 is left-handed, the engine right-handed.** The
+  C# content layer mirrors every position (`x' = -x`), flips triangle
+  winding once more (Godot renders CW fronts) and flips UV V
+  (`v' = 1 - v`) — see `ModelConverter.Convert` and
+  `ScsMapLoader.ToEngineTransform`. Never hand-mirror in gameplay code —
+  everything the ContentSource hands out is already engine-space. (The
+  content layer is `game/src/Content`: `ContentSource` is the interface
+  the world/bus/traffic builders consume; `ScsContent` implements it over
+  TruckLib + the archives; `Fmt` still owns the English number
+  formatting.)
 - **The bus model's nose is local +Z**; forward = `(sin(yaw), 0,
   cos(yaw))`; the rotation is rebuilt from `yaw` every frame.
 - **Traffic is deterministic.** `RoadNetwork._rand` is a line-for-line
@@ -174,6 +179,7 @@ The bugs these rules fixed once already — they stay fixed:
   `collision_debug_view.gd` (F5 / `--debug-colliders`) draws the list as
   wireframes — the game's own visible-collision-shapes view (Godot's
   `--debug-collisions` shows nothing here: there are no physics bodies).
+  The circles come from the placed models' `.pmc` collision proxies.
 - **GDScript Dictionaries cannot be null.** `sample()/respawn()` return
   `{}`; callers test `is_empty()`.
 
@@ -224,12 +230,10 @@ design system: tokens and rules live in `ui_theme.gd`'s header comment.
   beds, livery red = edge stripe + warnings only). Do not use amber or
   red decoratively.
 - **Engine copy is ENGLISH, always.** The engine is content-agnostic;
-  pack content (stop names, map names, the `currency_symbol` in
-  gameplay.json) may carry its own language and is displayed verbatim.
+  content (stop names, map names, the `currency_symbol` in the sidecar's
+  economy) may carry its own language and is displayed verbatim.
   Money goes through `Game.fmt_money` (English thousands separators +
-  the pack's optional symbol). Legacy Indonesian pack keys
-  (`haltes`/`spbu`/`spbu_refill_cost`) are read-only aliases in
-  `BspkPack.map_list` — never write them in new code.
+  the content's optional symbol).
 - **Keyboard-first focus rule:** `opened()` puts focus where the next
   action is (Drive once a pack can drive, Load Content otherwise, the path
   field on the load screen, Resume on pause). A hidden screen must never
@@ -272,9 +276,8 @@ The project stays typed, modular and small-file on purpose; these rules
 keep it that way (they apply to every new file, game or test alike):
 
 - **One purpose per file, and the name says it.** A file must be
-  understandable from its name alone: `bmsh.gd` is the BMSH codec,
-  `bspk_validate.gd` the shape checks, `title_screen.gd` the title
-  screen. If a second, unrelated responsibility shows up, split the file;
+  understandable from its name alone: `scs_content` (C#) loads the
+  archives, `title_screen.gd` is the title screen. If a second, unrelated responsibility shows up, split the file;
   if no honest name fits the contents, the contents are wrong. No
   "misc"/"utils"/"common" dumping grounds — and no growing one file into
   a copy of the whole project (the old 777-line single test_runner.gd was
@@ -298,8 +301,8 @@ keep it that way (they apply to every new file, game or test alike):
   fixture writers once in `tests/helpers/`. Writing a second copy of
   anything is the signal to extract and share it, not to fork it.
 - **OOP.** Behavior lives on the class that owns the data (the bus node
-  owns speed/steer/fuel and the methods that step them; BspkPack owns
-  its cache and exposes queries, not raw dicts). Polymorphism via
+  owns speed/steer/fuel and the methods that step them; the content
+  source owns its cache and exposes queries, not raw archives). Polymorphism via
   `class_name` + extends — every test suite extends `TestCase` and
   overrides `run()`. Prefer a virtual method on the owner over a
   type-switch at the call site; prefer composition (child nodes) over
@@ -347,9 +350,12 @@ keep it that way (they apply to every new file, game or test alike):
   returns `"<path> (deleted)"`, and `OS.set_restart_on_exit` (which uses
   it) fails silently. The updater captures the path at boot and spawns
   the replacement with `OS.create_process` instead.
-- **Godot's pack loader accepts only `.pck`/`.zip` paths.** `BspkPack`
-  stages every `.bspk` to `user://_loaded_pack.zip` before
-  `load_resource_pack` — keep that indirection.
+- **The C# assembly must be built before a headless run.** Godot's
+  runtime does not compile C# — `dotnet build game/BusSimulator.csproj`
+  puts the assembly where the mono runtime looks for it
+  (`.godot/mono/temp/bin`), and `project.godot`'s
+  `dotnet/project/assembly_name` is what makes the runtime find it at
+  all. CI order: fonts → dotnet build → import → tests.
 - **Fixed 60 Hz physics:** constants tuned for the old engine's
   variable ~30 Hz frame steps can misbehave (the bus deadzone 0.08 ate
   the 60 Hz accel step 3.8/60 = 0.063 and the bus could never move).
@@ -377,9 +383,8 @@ The Bevy→wasm web build was removed with the Bevy engine it served.
 Reasons: a threaded wasm build needs COOP/COEP on the static host, which
 GitHub Pages does not support reliably (and non-threaded builds break
 the pack-loading worker), plus wasm audio latency. Desktop-first now:
-Linux + Windows export presets. gh-pages keeps only `sample.bspk`
-hosting (+ a landing page pointing at releases) so `--url=` and manual
-download still work — do not redeploy a web player there.
+Linux + Windows export presets. (The gh-pages landing page is gone with
+the .bspk pipeline; `--url=` now downloads a .zip of .scs archives.)
 
 ## 7. Skills library
 
@@ -432,7 +437,7 @@ and the called job must not share a name).
   `latest/download` shortcut only serves non-prereleases, so prerelease
   tags never self-install onto players.
 - **pages.yml** — regenerates the gh-pages landing page on tags
-  (sample.bspk stays as-is; commits as github-actions[bot]).
+  (commits as github-actions[bot]).
 
 Rules for anyone editing these files (from the github-actions skills):
 

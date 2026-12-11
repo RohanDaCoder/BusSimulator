@@ -1,10 +1,10 @@
 extends TestCase
 ## The solids-circle collision model (AGENTS.md §3): the bus's own hit test
 ## (nose circle + height band — nothing collides in thin air), the
-## build-time collider classification (road furniture never blocks, road
+## build-time collider classification (road ribbons never block, road
 ## corridor footprints never block), and the F5 wireframe view that renders
-## exactly that model. Runs on the synthetic fixture pack (written earlier
-## by test_pack_pipeline).
+## exactly that model. Runs on the synthetic SCS fixture content (written
+## earlier by test_scs_loader).
 
 func run() -> void:
         print("=== collision model ===")
@@ -32,32 +32,25 @@ func run() -> void:
         bus.queue_free()
 
         # ---- the world build classifies its colliders ----
-        var path := ProjectSettings.globalize_path("user://test_fixture.bspk")
-        var p := BspkPack.load_from_path(path)
-        _check("model: fixture pack available", p != null)
-        if p == null:
-                return
-        var prev_pack: Variant = Game.pack
-        Game.pack = p
+        var prev_content: Variant = Game.content
+        Game.content = null
+        _check("model: fixture content loads",
+                        Game.load_content_path(ProjectSettings.globalize_path("user://scs_fixture")))
         var world: Node3D = (load("res://scenes/world/world.gd") as GDScript).new()
         add_child(world)
         world.build()
-        _check("model: road furniture never enters the bus colliders",
+        _check("model: road ribbons never enter the bus colliders",
                         world.solids.all(func(s: Dictionary) -> bool:
-                                        return not RoadNetwork.is_road_marker(str(s.get("name", "")))))
-        _check("model: the DepotWall instance solid stays",
+                                        return str(s.get("name", "")) != "road"))
+        _check("model: the building instance solid stays",
                         world.solids.any(func(s: Dictionary) -> bool:
-                                        return str(s.get("name", "")) == "DepotWall"))
-        _check("model: the Mall footprint circle is dropped",
+                                        return str(s.get("name", "")) == "building"))
+        _check("model: the station footprint circle is dropped (reaches the road corridor)",
                         not world.solids.any(func(s: Dictionary) -> bool:
-                                        return str(s.get("name", "")) == "Mall"))
-        var elevated: Array = world.solids.filter(func(s: Dictionary) -> bool:
-                        return (s["pos"] as Vector3).y > world.bus.global_position.y + world.bus.height + 1.0)
-        _check("model: the elevated circle stays listed (the band decides at runtime)",
-                        elevated.size() == 1)
-        if elevated.size() > 0:
-                _check("model: elevated circle never hits the ground-level bus",
-                                not world.bus.hits_circle(elevated[0]["pos"], float(elevated[0]["radius"])))
+                                        return str(s.get("name", "")) == "station"))
+        _check("model: the tree solid stays (small circle off the corridor)",
+                        world.solids.any(func(s: Dictionary) -> bool:
+                                        return str(s.get("name", "")) == "tree"))
 
         # ---- the F5 wireframe view ----
         world.toggle_collision_view()
@@ -81,6 +74,6 @@ func run() -> void:
                 world.toggle_collision_view()
                 _check("view: the second toggle hides it", not view.visible and not view.enabled)
 
-        Game.pack = prev_pack
+        Game.content = prev_content
         world.queue_free()
         await get_tree().process_frame

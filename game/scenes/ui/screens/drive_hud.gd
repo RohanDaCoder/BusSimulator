@@ -236,7 +236,7 @@ func _update() -> void:
 		var dx: float = (zone["pos"] as Vector3).x - bus.global_position.x
 		var dz: float = (zone["pos"] as Vector3).z - bus.global_position.z
 		var d := int(round(sqrt(dx * dx + dz * dz)))
-		_set_route(Game.pack.stop_name(bus.current_target), false)
+		_set_route(str(zone["name"]), false)
 		UiBuilder.set_text(stop_dist_label, Fmt.dist(d) if d >= 20 else "")
 	else:
 		# no target resolved yet (spawn flash) - the route-complete

@@ -1,20 +1,30 @@
 extends Node3D
 ## The world domain: everything the player drives through, built from the
-## pack's REAL map scene. Port of src/world/* + src/flow.rs.
+## loaded content source's REAL map. Port of src/world/* + src/flow.rs.
 ##
-## Zero content: without a pack nothing exists (reVC model). Sky/light is
-## engine infrastructure (colors from the pack). Everything lives in WORLD
-## space; the camera and traffic are root children, never entangled.
+## Zero content: without a content source nothing exists (reVC model). Sky
+## and light are engine infrastructure (colors from the content). Everything
+## lives in WORLD space; the camera and traffic are root children, never
+## entangled.
 ##
 ## Frame chain (SimSet parity): Drive -> Traffic -> Collisions -> Stops ->
-## Camera -> Hud/Stats. Do not reorder without a reason.
+## Camera -> Hud/Stats. Do not reorder without a reason. Region streaming
+## runs before the chain (it only toggles visibility of far groups).
+##
+## Static geometry arrives as instances from the source (SCS sector items:
+## buildings, trees, road ribbons), grouped into MultiMeshes per
+## (mesh, material) and per REGION; regions around the bus are visible,
+## far ones hidden — the map streams without rebuilding nodes.
 
 const CameraRigScript := preload("res://scenes/camera_rig.gd")
 const BusScript := preload("res://scenes/world/bus.gd")
 const TrafficManagerScript := preload("res://scenes/world/traffic_manager.gd")
 const CollisionDebugViewScript := preload("res://scenes/world/collision_debug_view.gd")
 
-var pack = null  # BspkPack (set by build())
+## Visible radius around the bus, meters (regions outside are hidden).
+const STREAM_RADIUS := 700.0
+
+var content = null  # ContentSource (set by build())
 var net: RoadNetwork
 var bus: Node3D
 var traffic: Node3D
@@ -29,44 +39,45 @@ var stops: Array = []          # {index, pos, radius, name, passengers}
 var fuel_stations: Array = []  # Vector3
 var solids: Array = []        # {pos: Vector3, radius: float}
 var served: Dictionary = {}
+## region key (Vector2i) -> Node3D group (streaming)
+var _regions: Dictionary = {}
+var _region_nodes: Array = []
 
 var horn_player: AudioStreamPlayer
 var engine_player: AudioStreamPlayer
 
 
-## Build everything from the pack. Call once after instancing.
+## Build everything from the content source. Call once after instancing.
 func build() -> void:
-        pack = Game.pack
-        assert(pack != null and pack.has_scene())
-        var map: Dictionary = pack.map
+        content = Game.content
+        assert(content != null and content.HasScene())
         var t0 := Time.get_ticks_msec()
 
-        _build_environment(map)
-        var n_spawned := _build_terrain(map)
+        _build_environment()
+        _build_terrain()
         # the road network precedes the instances: instance colliders are
-        # classified against the road corridor (furniture, footprints)
-        net = _build_road_network(map)
-        n_spawned += _build_instances(map, net)
-        _build_stops(map)
-        _build_fuel_stations(map)
-        _build_solids(map, net)
+        # classified against the road corridor (footprints)
+        net = _build_road_network()
+        var n_spawned := _build_instances()
+        _build_stops()
+        _build_fuel_stations()
         camera.set_collision_solids(solids)
         traffic = TrafficManagerScript.new()
         traffic.name = "Traffic"
         add_child(traffic)
-        var n_traffic: int = traffic.build(pack, Game.cfg, net)
-        if pack.has_bus:
+        var n_traffic: int = traffic.build(content, Game.cfg, net)
+        if content.HasBus():
                 bus = BusScript.new()
                 bus.name = "Bus"
                 add_child(bus)
-                bus.setup(pack, Game.cfg)
+                bus.setup(content, Game.cfg)
         _setup_audio()
         camera.set_menu_subject(bus)
         set_menu_camera()
         if "--debug-colliders" in Game.args:
                 set_collision_view(true)
         Debug.dlog("[scene] map '%s': %d entities + %d traffic in %d ms" % [
-                        pack.map_name(), n_spawned, n_traffic, Time.get_ticks_msec() - t0])
+                        content.MapName(), n_spawned, n_traffic, Time.get_ticks_msec() - t0])
 
 
 # ---------------------------------------------------------------------------
@@ -76,13 +87,28 @@ func build() -> void:
 func _physics_process(dt: float) -> void:
         if Game.state != Game.State.DRIVE or bus == null:
                 return
-        bus.update_bus(dt, pack)
-        traffic.update_traffic(dt, bus, pack)
+        _stream_regions()
+        bus.update_bus(dt, content)
+        traffic.update_traffic(dt, bus, content)
         _check_collisions()
         _serve_stops(dt)
         camera.update_camera(dt, bus, bus.spec())
         _update_engine_audio()
         _push_stats()
+
+
+## Toggle far region groups by distance to the bus (the streaming half of
+## the world build: geometry outside the radius costs nothing to render).
+func _stream_regions() -> void:
+        if _region_nodes.is_empty() or bus == null:
+                return
+        var bus_x := bus.global_position.x
+        var bus_z := bus.global_position.z
+        for region in _region_nodes:
+                var pos: Vector3 = region.get_meta("center", Vector3.ZERO)
+                region.visible = (pos.x - bus_x) * (pos.x - bus_x) \
+                                + (pos.z - bus_z) * (pos.z - bus_z) \
+                                <= STREAM_RADIUS * STREAM_RADIUS
 
 
 func _check_collisions() -> void:
@@ -150,7 +176,7 @@ func _serve_stops(dt: float) -> void:
                         var fare := int(Game.cfg["fare"]) * n
                         bus.money += fare
                         Debug.dlog("[sim] stop #%d served: +%d pax, +%s" % [target, n, Game.fmt_money(fare)])
-                        Game.toast.emit("+%s (%d passengers) - %s" % [Game.fmt_money(fare), n, pack.stop_name(target)])
+                        Game.toast.emit("+%s (%d passengers) - %s" % [Game.fmt_money(fare), n, str(stops[target]["name"])])
                         for p in stops[target]["passengers"]:
                                 (p as MeshInstance3D).visible = false
                         served[target] = true
@@ -192,12 +218,16 @@ func _nearest_unserved_stop() -> int:
 
 
 # ---------------------------------------------------------------------------
-# building (port of pack_scene.rs)
+# building (port of pack_scene.rs, now fed by the ContentSource interface)
 # ---------------------------------------------------------------------------
 
-func _build_environment(map: Dictionary) -> void:
-        var sky: Array = map.get("sky_color", [0.55, 0.72, 0.94])
-        var ambient: Array = map.get("ambient_color", [1.0, 0.98, 0.92])
+func _build_environment() -> void:
+        var sky: Array = content.GetSkyColor()
+        var ambient: Array = content.GetAmbientColor()
+        if sky.is_empty():
+                sky = [0.55, 0.72, 0.94]
+        if ambient.is_empty():
+                ambient = [1.0, 0.98, 0.92]
         var sky_color := Color(sky[0], sky[1], sky[2])
         var env := Environment.new()
         env.background_mode = Environment.BG_COLOR
@@ -222,144 +252,130 @@ func _build_environment(map: Dictionary) -> void:
         camera.name = "CameraRig"
         add_child(camera)
         camera.set_menu_pose()
-        if map.has("sky_color"):
-                Debug.dlog("[sky] pack sky color %s, ambient %s" % [str(sky), str(ambient)])
+        if not sky.is_empty():
+                Debug.dlog("[sky] content sky color %s, ambient %s" % [str(sky), str(ambient)])
 
 
-func _build_terrain(map: Dictionary) -> int:
-        var t = map.get("terrain", null)
-        if typeof(t) != TYPE_DICTIONARY:
-                return 0
-        var terrain: Dictionary = t
-        var pos: Array = terrain.get("pos", [0.0, 0.0, 0.0])
-        if terrain.has("mesh") and pos.size() >= 3:
-                var mesh: ArrayMesh = pack.get_mesh(str(terrain["mesh"]))
-                if mesh != null:
-                        var mi := MeshInstance3D.new()
-                        mi.mesh = mesh
-                        mi.material_override = pack.get_instance_material(str(terrain.get("texture", "")), null)
-                        mi.position = Vector3(-float(pos[0]), float(pos[1]), float(pos[2]))
-                        add_child(mi)
-                        Debug.dlog("[scene] terrain mesh '%s' at %s (size %s)" % [str(terrain["mesh"]), str(pos), str(terrain.get("size", null))])
-                        return 1
-        # no heightmap mesh: a ground plane at the terrain's size + position
-        var size: Array = terrain.get("size", [1000.0, 50.0, 1000.0])
+func _build_terrain() -> void:
+        # the map's terrain arrives as content instances (SCS terrain quads);
+        # the engine only adds the horizon plane the source cannot provide
         var plane := MeshInstance3D.new()
         var box := BoxMesh.new()
-        box.size = Vector3(maxf(float(size[0]), 50.0), 0.1, maxf(float(size[2]), 50.0))
+        box.size = Vector3(4000.0, 0.1, 4000.0)
         plane.mesh = box
-        plane.material_override = pack.get_instance_material(
-                        str(terrain.get("texture", "")) if terrain.has("texture") else str(map.get("grass_texture", "")), null)
-        plane.position = Vector3(-float(pos[0]), -0.05, -float(pos[2]) + float(size[2]) * 0.5)
+        var ground := StandardMaterial3D.new()
+        ground.albedo_color = Color(0.24, 0.34, 0.18)
+        ground.roughness = 1.0
+        plane.material_override = ground
+        plane.position = Vector3(0.0, -0.06, 0.0)
         add_child(plane)
-        Debug.dlog("[scene] terrain ground plane %s at %s" % [str(size), str(pos)])
-        return 1
+        Debug.dlog("[scene] ground plane 4000x4000 (content terrain instances ride on top)")
 
 
-## Every scene instance at its real world transform. Instances sharing a
-## (mesh, material) pair go into ONE MultiMesh - the Godot equivalent of
-## the old engine's draw-call batching (21k instances -> ~mesh-count draws).
-func _build_instances(map: Dictionary, road_net: RoadNetwork) -> int:
-        var instances: Array = map.get("instances", [])
+## Every static instance at its engine-space transform. Instances sharing a
+## (mesh, material) pair go into ONE MultiMesh per REGION - the Godot
+## equivalent of the old engine's draw-call batching, and the streaming unit
+## (regions around the bus stay visible, far ones are hidden).
+func _build_instances() -> int:
+        var instances: Array = content.GetStaticInstances()
         var n_solid := 0
-        var n_furniture := 0
         var n_footprint := 0
         var n_bad := 0
-        var groups: Dictionary = {}  # mesh_id -> {mat_id -> {mesh, mat, transforms}}
+        # region -> (mesh key, material key) -> {mesh, mat, transforms, centers}
+        var groups: Dictionary = {}
         for inst_v in instances:
                 var inst: Dictionary = inst_v
-                var mesh: ArrayMesh = pack.get_mesh(str(inst.get("mesh", "")))
+                var mesh_key := str(inst.get("mesh", ""))
+                var mesh: ArrayMesh = content.GetMesh(mesh_key)
                 if mesh == null:
                         n_bad += 1
                         continue
-                var mat: StandardMaterial3D = pack.get_instance_material(str(inst.get("texture", "")), inst.get("color", null))
-                var t := BspkPack.to_transform(inst.get("transform", {}))
+                var mat = content.GetMaterial(str(inst.get("material", "")))
+                var t: Transform3D = inst.get("transform", Transform3D.IDENTITY)
+                var region: Vector2i = inst.get("region", Vector2i.ZERO)
+                if not groups.has(region):
+                        groups[region] = {}
                 var mk := mesh.get_instance_id()
-                if not groups.has(mk):
-                        groups[mk] = {}
-                var matk := mat.get_instance_id()
-                if not groups[mk].has(matk):
-                        groups[mk][matk] = {"mesh": mesh, "mat": mat, "transforms": []}
-                groups[mk][matk]["transforms"].append(t)
-                if bool(inst.get("solid", false)) and float(inst.get("radius", 0.0)) > 0.0:
-                        var rad := float(inst["radius"])
-                        var iname := str(inst.get("name", ""))
-                        # road furniture (fence corridors, road cracks, route signs,
-                        # barricades) never blocks the bus: the pack exports every
-                        # furniture piece as an XZ circle far bigger than the thin
-                        # mesh, and the pieces line every road corridor — the same
-                        # circles already never reached the camera
-                        if RoadNetwork.is_road_marker(iname):
-                                n_furniture += 1
-                        # building footprints: circles overshooting their real
-                        # footprint that reach the road corridor never block (the
-                        # same rule the map's own solids follow, _build_solids)
-                        elif rad >= 9.0 and road_net.near_marker(t.origin.x, t.origin.z, rad + 6.0):
-                                n_footprint += 1
-                        else:
-                                solids.append({"pos": t.origin, "radius": rad, "name": iname})
-                                n_solid += 1
+                if not groups[region].has(mk):
+                        groups[region][mk] = {"mesh": mesh, "mat": mat, "transforms": []}
+                groups[region][mk]["transforms"].append(t)
+                # the instance's own collision circles (SCS .pmc proxies),
+                # transformed into world space: big footprints that reach the
+                # road corridor never block (the same rule the map's own
+                # solids follow)
+                var colliders: Array = inst.get("colliders", [])
+                var i := 0
+                while i + 1 < colliders.size():
+                        var local: Vector2 = colliders[i]
+                        var radius := (colliders[i + 1] as Vector2).x
+                        if radius > 0.0 and bool(inst.get("solid", true)):
+                                # the instance transform carries the map item's
+                                # scale — the local circle center rides it, and
+                                # so must the radius (a 2x building, a 2x circle)
+                                var sc := t.basis.get_scale()
+                                radius *= absf((sc.x + sc.z) * 0.5)
+                                var world := t * Vector3(local.x, 0.0, local.y)
+                                if radius >= 9.0 and net.near_marker(world.x, world.z, radius + 6.0):
+                                        n_footprint += 1
+                                else:
+                                        solids.append({"pos": Vector3(world.x, t.origin.y, world.z),
+                                                        "radius": radius, "name": str(inst.get("name", ""))})
+                                        n_solid += 1
+                        i += 2
         var spawned := 0
-        for g in groups.values():
-                for entry in g.values():
-                        var transforms: Array = entry["transforms"]
+        for region_key: Vector2i in groups:
+                var region_node := Node3D.new()
+                region_node.name = "Region_%d_%d" % [region_key.x, region_key.y]
+                add_child(region_node)
+                var center := Vector3.ZERO
+                var count := 0
+                for g in groups[region_key].values():
+                        var transforms: Array = g["transforms"]
                         if transforms.is_empty():
                                 continue
                         var mmi := MultiMeshInstance3D.new()
                         var mm := MultiMesh.new()
                         mm.transform_format = MultiMesh.TRANSFORM_3D
-                        mm.mesh = entry["mesh"]
+                        mm.mesh = g["mesh"]
                         mm.instance_count = transforms.size()
                         for i in transforms.size():
                                 mm.set_instance_transform(i, transforms[i])
+                                center += (transforms[i] as Transform3D).origin
+                                count += 1
                         mmi.multimesh = mm
-                        mmi.material_override = entry["mat"]
-                        add_child(mmi)
+                        if g["mat"] != null:
+                                mmi.material_override = g["mat"]
+                        region_node.add_child(mmi)
                         spawned += transforms.size()
-        Debug.dlog("[scene] %d instances in %d draw groups (%d solid, %d road furniture, %d footprints, %d bad meshes)" % [
-                        instances.size(), groups.size(), n_solid, n_furniture, n_footprint, n_bad])
+                region_node.set_meta("center", center / maxf(count, 1.0))
+                _region_nodes.append(region_node)
+        _stream_regions()
+        Debug.dlog("[scene] %d instances in %d regions (%d solid circles, %d footprints, %d bad meshes)" % [
+                        instances.size(), groups.size(), n_solid, n_footprint, n_bad])
         return spawned
 
 
-func _build_road_network(map: Dictionary) -> RoadNetwork:
+func _build_road_network() -> RoadNetwork:
+        # the content source's road samples are already engine-space
+        # Vector3(x, z, yaw) — the packing RoadNetwork.from_markers expects
+        var samples: Array = content.GetRoadNetwork()
         var markers := PackedVector3Array()
-        var instances: Array = map.get("instances", [])
-        for inst_v in instances:
-                var inst: Dictionary = inst_v
-                var name_v = inst.get("name", "")
-                if RoadNetwork.is_road_marker(str(name_v)):
-                        var t := BspkPack.to_transform(inst.get("transform", {}))
-                        var q := t.basis.get_rotation_quaternion()
-                        var yaw := 2.0 * atan2(q.y, q.w)
-                        markers.append(Vector3(t.origin.x, t.origin.z, yaw))
+        for v in samples:
+                markers.append(v)
         var road_net := RoadNetwork.from_markers(markers)
-        Debug.dlog("[scene] road network: %d markers" % road_net.length())
+        Debug.dlog("[scene] road network: %d samples" % road_net.length())
         return road_net
 
 
-func _build_stops(map: Dictionary) -> void:
-        var stop_defs: Array = BspkPack.map_list(map, "stops", "haltes")
-        var solids_defs: Array = map.get("solids", [])
+func _build_stops() -> void:
+        var stop_defs: Array = content.GetStops()
         var person_mat := StandardMaterial3D.new()
         person_mat.albedo_color = Color(0.75, 0.2, 0.2)
         person_mat.roughness = 0.8
         for i in stop_defs.size():
                 var h: Dictionary = stop_defs[i]
-                var pos_arr: Array = h.get("pos", [0.0, 0.0, 0.0])
-                var pos := Vector3(-float(pos_arr[0]), float(pos_arr[1]), float(pos_arr[2]))
-                # the game places a trigger collider (up to ~15 m) on every stop:
-                # the zone the bus may board from. The coinciding entry in solids IS
-                # that zone - its radius becomes the boarding radius.
-                var radius := 9.5
-                for s in solids_defs:
-                        var sd: Dictionary = s
-                        var spos: Array = sd.get("pos", [])
-                        if spos.size() < 3:
-                                continue
-                        var dx := float(spos[0]) - float(pos_arr[0])
-                        var dz := float(spos[2]) - float(pos_arr[2])
-                        if dx * dx + dz * dz < 2.5 * 2.5:
-                                radius = maxf(radius, float(sd.get("radius", 0.0)))
+                var pos: Vector3 = h.get("pos", Vector3.ZERO)
+                var radius := float(h.get("radius", 9.5))
                 var zone := Node3D.new()
                 zone.position = pos
                 add_child(zone)
@@ -379,78 +395,25 @@ func _build_stops(map: Dictionary) -> void:
                                 "name": str(h.get("name", "")), "passengers": passengers})
 
 
-func _build_fuel_stations(map: Dictionary) -> void:
-        for s in BspkPack.map_list(map, "fuel_stations", "spbu"):
-                var sd: Dictionary = s
-                var pos: Array = sd.get("pos", [0.0, 0.0, 0.0])
-                fuel_stations.append(Vector3(-float(pos[0]), float(pos[1]), float(pos[2])))
-
-
-## The game's own collider solids (invisible blocking circles). Two
-## exceptions keep the player's road drivable (port comments preserved):
-## 1. a collider on a stop/fuel station is that stop's interaction zone;
-## 2. big colliders (r >= 9) are building footprints whose circles overshoot
-##    their real footprint - one that reaches the road corridor never blocks.
-func _build_solids(map: Dictionary, road_net: RoadNetwork) -> void:
-        var stop_defs: Array = BspkPack.map_list(map, "stops", "haltes")
-        var fuel_defs: Array = BspkPack.map_list(map, "fuel_stations", "spbu")
-        var n_zone := 0
-        var n_road := 0
-        for s in map.get("solids", []):
-                var sd: Dictionary = s
-                var pos: Array = sd.get("pos", [0.0, 0.0, 0.0])
-                if pos.size() < 3:
-                        continue
-                var on_stop := false
-                for h in stop_defs:
-                        var hp: Array = h.get("pos", [])
-                        if hp.size() >= 3:
-                                var dx := float(hp[0]) - float(pos[0])
-                                var dz := float(hp[2]) - float(pos[2])
-                                if dx * dx + dz * dz < 2.5 * 2.5:
-                                        on_stop = true
-                                        break
-                if not on_stop:
-                        for b in fuel_defs:
-                                var bp: Array = b.get("pos", [])
-                                if bp.size() >= 3:
-                                        var dx := float(bp[0]) - float(pos[0])
-                                        var dz := float(bp[2]) - float(pos[2])
-                                        if dx * dx + dz * dz < 2.5 * 2.5:
-                                                on_stop = true
-                                                break
-                var radius := float(sd.get("radius", 0.0))
-                if on_stop:
-                        n_zone += 1
-                        continue
-                if radius >= 9.0 and road_net.near_marker(-float(pos[0]), float(pos[2]), radius + 6.0):
-                        n_road += 1
-                        continue
-                solids.append({"pos": Vector3(-float(pos[0]), float(pos[1]), float(pos[2])),
-                                "radius": radius})
-        if n_zone > 0 or n_road > 0:
-                Debug.dlog("[scene] %d stop/fuel zone colliders and %d over-broad building circles board or clear instead of block" % [n_zone, n_road])
+func _build_fuel_stations() -> void:
+        for p in content.GetFuelStations():
+                fuel_stations.append(p)
 
 
 func _setup_audio() -> void:
-        var audio: Dictionary = pack.manifest.get("audio", {})
-        var horn_path := str(audio.get("horn", ""))
-        if horn_path != "" and pack.files.has(horn_path):
-                var stream = AudioStreamWAV.load_from_buffer(pack.file(horn_path))
-                if stream != null:
-                        horn_player = AudioStreamPlayer.new()
-                        horn_player.stream = stream
-                        horn_player.volume_db = -6.0
-                        add_child(horn_player)
-        var engine_path := str(audio.get("engine", ""))
-        if engine_path != "" and pack.files.has(engine_path):
-                var stream = AudioStreamWAV.load_from_buffer(pack.file(engine_path))
-                if stream != null:
-                        engine_player = AudioStreamPlayer.new()
-                        engine_player.stream = stream
-                        engine_player.volume_db = -14.0
-                        add_child(engine_player)
-                        engine_player.play()
+        var horn: AudioStream = content.GetHorn()
+        if horn != null:
+                horn_player = AudioStreamPlayer.new()
+                horn_player.stream = horn
+                horn_player.volume_db = -6.0
+                add_child(horn_player)
+        var engine: AudioStream = content.GetEngineSound()
+        if engine != null:
+                engine_player = AudioStreamPlayer.new()
+                engine_player.stream = engine
+                engine_player.volume_db = -14.0
+                add_child(engine_player)
+                engine_player.play()
 
 
 func _update_engine_audio() -> void:
@@ -458,7 +421,6 @@ func _update_engine_audio() -> void:
                 return
         var target_pitch := 0.85 + clampf(bus.kmh() / 90.0, 0.0, 1.2) * 0.5
         engine_player.pitch_scale = lerpf(engine_player.pitch_scale, target_pitch, 0.1)
-
 
 # ---------------------------------------------------------------------------
 # actions routed from main.gd
@@ -521,6 +483,6 @@ func _push_stats() -> void:
         Debug.set_stat("traffic.count", traffic.cars.size())
         Debug.set_stat("camera", camera.mode_name())
         Debug.set_stat("stops.served", "%d/%d" % [served.size(), stops.size()])
-        Debug.set_stat("map", pack.map_name())
+        Debug.set_stat("map", content.MapName())
         Debug.set_stat("colliders", "%d circles%s" % [solids.size(),
                         " - F5 view ON" if _collision_view != null and _collision_view.enabled else ""])

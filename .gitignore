@@ -10,3 +10,19 @@ game/fonts/
 *.bspk
 __pycache__/
 .DS_Store
+
+# C# build outputs (the .NET project and the vendored TruckLib build in place)
+**/bin/
+**/obj/
+*.user
+
+# Android gradle build (the installed per-project template + gradle outputs —
+# installed from the export templates' android_source.zip on demand, never
+# committed) and the generated IDE solution (dotnet/godot regenerate it)
+game/android/
+game/BusSimulator.sln
+
+# SCS content directories — NEVER commit, vendor or redistribute mod assets
+# (see docs/CONTENT.md): the engine loads them from where the player put them
+content/
+*.scs

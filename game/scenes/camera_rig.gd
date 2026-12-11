@@ -8,7 +8,7 @@ extends Camera3D
 ## solids-circle model, see AGENTS.md), so the pull-in is resolved against
 ## the world's own collider data - the segment subject->camera is shortened
 ## to the first solid circle it would enter (XZ, the same circles the bus
-## crashes into), and the height is clamped to the pack's ground grid, so
+## crashes into), and the height is clamped to the content ground grid, so
 ## the camera never sits inside a building or under the terrain. Driver mode
 ## is exempt: the seat is inside the bus by design. Road-furniture circles
 ## never reach this rig or the bus at all — world.gd classifies them out of
@@ -54,7 +54,7 @@ func _init() -> void:
 
 
 ## Static menu pose (the camera idles here while the menu is up), framed
-## relative to the bus so the menu always shows the pack's spawn area - the
+## relative to the bus so the menu always shows the content's spawn area - the
 ## bus itself, close enough to read, sitting right-of-center because the
 ## menu board hangs on the left edge of the screen.
 func set_menu_pose() -> void:
@@ -118,7 +118,7 @@ func update_camera(dt: float, bus: Node3D, spec: Dictionary) -> void:
 ## Resolve a camera position against the world's colliders: the segment
 ## subject->cam is pulled in front of the first solid circle it would enter
 ## (XZ segment-vs-circle, the same collider model as the bus crash check),
-## and the height is lifted onto the pack ground when the terrain rises
+## and the height is lifted onto the content ground when the terrain rises
 ## above the camera. Taking the NEAREST entry along the segment in one pass
 ## leaves the shortened segment clear of every circle, so a single pass
 ## suffices. The occlusion-ray pattern from the camera-systems skill,
@@ -158,7 +158,7 @@ func _resolve_cam_pos(subject: Vector3, cam: Vector3, min_dist: float = MIN_SUBJ
                         keep = minf(keep, entry)
                 var u := clampf(keep, minf(min_dist, dist), dist) / dist
                 pos = subject + (cam - subject) * u
-        if Game.pack != null:
-                var ground: float = Game.pack.ground_height(pos.x, pos.z)
+        if Game.content != null:
+                var ground: float = Game.content.GroundHeight(pos.x, pos.z)
                 pos.y = maxf(pos.y, ground + CAM_CLEARANCE)
         return pos

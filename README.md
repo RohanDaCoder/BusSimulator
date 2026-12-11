@@ -1,15 +1,16 @@
 # Bus Simulator — Engine (Godot 4.7.2, desktop)
 
-A clean-room bus-simulator engine — **Godot 4.7.2 / GDScript, desktop-first
-(Linux + Windows)**. The model is [reVC](https://github.com/mrxenginner/reVC)
-(the open GTA:VC engine): **this repository is only an engine — it ships no
-game content at all.** Maps, roads, terrain, vegetation, buildings, stops,
-buses, sounds and gameplay values ALL come from the `.bspk` resource pack
-each player provides (built from their own copy of a bus-simulator game —
-`tools/bussid_pack.py` converts Bussid XAPKs, the reference source). The
-engine is English-first and content-agnostic: any world, any bus, any
-currency — the pack decides ([docs/PACK_SPEC.md](docs/PACK_SPEC.md) is the
-full format specification).
+A clean-room bus-simulator engine — **Godot 4.7.2 (.NET, GDScript + C#),
+desktop-first (Linux + Windows)**. The model is
+[reVC](https://github.com/mrxenginner/reVC) (the open GTA:VC engine):
+**this repository is only an engine — it ships no game content at all.**
+Maps, roads, terrain, buildings, stops, buses, sounds and gameplay values
+ALL come from the SCS mod archives each player provides (ETS2 1.48 content
+— a directory of `.scs` files plus a small `gameplay.json` sidecar; the BSN
+Bangladesh mod is the reference source). The engine is English-first and
+content-agnostic: any world, any bus, any currency — the content decides
+([docs/CONTENT.md](docs/CONTENT.md) documents the formats, the cache, the
+licensing and the Android plan).
 
 > Formerly a Bevy/wasm web build; the web target was dropped with the
 > engine rewrite (see AGENTS.md §6 for the reasons — threaded wasm needs
@@ -17,25 +18,20 @@ full format specification).
 
 ## Quick start (player)
 
-1. Build your pack from your own XAPK (one-time, ~2 min):
-   ```
-   pip install UnityPy
-   python3 tools/bussid_pack.py pack BusSimulatorIndonesia_4.7.1.xapk
-   ```
-   The pack contains the real map (every scene instance with its real
-   transform, terrain + height grid, stops at their real positions, fuel
-   stations, AI-traffic vehicle models), the real bus (mesh parts + livery
-   textures + wheel spec), the game's sky/ambient colors, horn/engine
-   sounds, and gameplay values.
+1. Put the mod's `.scs` archives in one directory (map + models +
+   definitions + the assets that contain your bus), plus the optional
+   `gameplay.json` sidecar (economy, stops, spawn — see
+   [docs/CONTENT.md](docs/CONTENT.md)). For the BSN mod, the file list is
+   published at <https://aramit.org/manifest.json>; verify sizes/hashes
+   against it. No build step — the engine reads the archives directly.
 
-2. Run the engine with the pack:
+2. Run the engine with the content:
    ```
-   godot --path game -- --bspack=/path/to/bussid.bspk
+   godot --path game -- --scs=/path/to/my-content
    ```
-   …or use a release export and load the `.bspk` in **Load Content…**
-   (file, URL, or one of your recent packs — the last pack is remembered
-   across runs). The hosted sample:
-   `godot --path game -- --url=https://rohandacoder.github.io/BusSimulator/sample.bspk`
+   …or use a release export and load the directory in **Load Content…**
+   (directory, URL of a .zip of archives, or one of your recent content
+   sets — the last one is remembered across runs).
 
 3. Click **Drive** (or press Enter).
 
@@ -90,7 +86,7 @@ stop at a fuel station to refuel.
 
 | flag | effect |
 | --- | --- |
-| `--bspack=PATH` / `--url=URL` | load a pack at boot (a local path / an http download) |
+| `--scs=DIR` / `--url=URL` | load content at boot (a local directory / a .zip download) |
 | `--auto-start` | enter DRIVE as soon as a pack is loaded |
 | `--demo` | self-driving bus (trailers / screenshots) |
 | `--at=X,Z[,YAW]` | start the bus somewhere else (the pack spawn is a depot parking bay) |
@@ -107,18 +103,22 @@ recent log tail).
 ## Development (CLI only — no editor needed)
 
 ```sh
-python3 tools/font_build.py   # first: UI fonts (generated, never committed — needs fonttools)
-godot --headless --path game --import        # then: class cache
-godot --headless --path game res://tests/test_scene.tscn   # 150 checks, exit-code gate
-godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk   # 126 incl. the real-pack integration
+python3 tools/font_build.py                # first: UI fonts (generated, never committed — needs fonttools)
+dotnet build game/BusSimulator.csproj      # the C# content layer (TruckLib vendored; .NET 8 SDK)
+godot --headless --path game --import      # then: class cache
+godot --headless --path game res://tests/test_scene.tscn   # 190 checks, exit-code gate
+godot --headless --path game res://tests/test_scene.tscn -- --scs=/path/to/content  # + the real-content integration
 ```
 
-The suite parses every script in the project, unit-tests the BMSH mesh
-format / coordinate mirroring / road network (including the deterministic
-traffic LCG), writes a synthetic `.bspk` STORED zip on the fly, verifies the
-full screen flow (title → load content → auto-close → drive → pause →
-settings) and boots the whole app on the synthetic pack, then — with
-`--bspack=` — loads a real pack, builds the world and smoke-drives the bus.
+The suite parses every script in the project, unit-tests the SCS archive
+loaders (union index, duplicate hash, wrong map version, stale caches) and
+asset converters (PMD/PMG mirroring, MAT/TOBJ/BC1 DDS, PMC collision), the
+road network (including the deterministic traffic LCG), writes a synthetic
+`.scs` content set on the fly (a v898 map ZIP plus a HashFS assets archive
+with real-world quirks), verifies the full screen flow (title → load
+content → auto-close → drive → pause → settings) and boots the whole app on
+the synthetic set, then — with `--scs=` — loads the player's real archives,
+builds the world and smoke-drives the bus.
 Each area is its own file under `game/tests/` — one suite per purpose
 (extending the shared `TestCase` base, fixtures in `tests/helpers/`),
 aggregated by a slim coordinator.
