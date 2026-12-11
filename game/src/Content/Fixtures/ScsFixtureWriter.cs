@@ -1,0 +1,435 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+
+using SVector3 = System.Numerics.Vector3;
+using SVector2 = System.Numerics.Vector2;
+
+using Godot;
+using TobjType = TruckLib.Model.TobjType;
+using TruckLib.ScsMap;
+using TlModel = TruckLib.Model.Model;
+using TlVertex = TruckLib.Model.Vertex;
+using TlTriangle = TruckLib.Model.Triangle;
+using TlPart = TruckLib.Model.Part;
+using TlPiece = TruckLib.Model.Piece;
+using TlTobj = TruckLib.Model.Tobj;
+using TlAxisAlignedBox = TruckLib.Model.AxisAlignedBox;
+
+namespace BusSimulator.Content.Fixtures;
+
+/// <summary>
+/// Builds the synthetic SCS content fixtures the test suite runs against —
+/// the .scs twin of the old synthetic .bspk: a complete, valid, drivable
+/// content set (map v898 with roads, buildings and terrain; a bus with a
+/// def chain, wheels and BC1 liveries; a traffic car; a gameplay.json
+/// sidecar) written entirely in code. CI needs no copyrighted assets.
+///
+/// The same writer produces the rejection fixtures: "badversion" (a map
+/// saved for another format version) and "missingmodel" (a vehicle model
+/// that is not in any archive). The ASSETS archive ALWAYS carries the
+/// real-world quirks the loader must survive: duplicate hashes and
+/// directory listings split across entries.
+/// </summary>
+public sealed partial class ScsFixtureWriter : GodotObject
+{
+    // ------------------------------------------------------------- public API
+
+    /// <summary>Writes a fixture content set into dir; returns "" or an error.</summary>
+    public string WriteFixture(string dir, string variant)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            string mapDir = Path.Combine(dir, "MAP.scs");
+            string assetsPath = Path.Combine(dir, "ASSETS.scs");
+
+            File.WriteAllBytes(assetsPath, BuildAssetsArchive(variant));
+            File.WriteAllBytes(mapDir, BuildMapArchive(variant));
+            File.WriteAllText(Path.Combine(dir, "gameplay.json"),
+                BuildGameplayJson(variant));
+            return "";
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>Decodes a DDS through the engine decoder — used by the loader
+    /// tests to assert exact pixel values on fixture textures.</summary>
+    public Godot.Image DecodeDds(byte[] dds) => DdsDecoder.Decode(dds);
+
+    /// <summary>Reads one raw byte[] out of an archive (test helper).</summary>
+    public byte[] ReadEntry(string archivePath, string entryPath)
+    {
+        using var arc = ScsArchive.Open(archivePath);
+        return arc.ReadAllBytes(entryPath);
+    }
+
+    // ------------------------------------------------------------------ models
+
+    private static void FinishModel(TlModel model)
+    {
+        var bb = new TlAxisAlignedBox
+        {
+            Start = new SVector3(float.MaxValue),
+            End = new SVector3(float.MinValue),
+        };
+        foreach (var part in model.Parts)
+        {
+            foreach (var piece in part.Pieces)
+            {
+                foreach (var v in piece.Vertices)
+                {
+                    bb.Start = SVector3.Min(bb.Start, v.Position);
+                    bb.End = SVector3.Max(bb.End, v.Position);
+                }
+            }
+        }
+        foreach (var part in model.Parts)
+        {
+            foreach (var piece in part.Pieces)
+            {
+                piece.BoundingBox.Start = bb.Start;
+                piece.BoundingBox.End = bb.End;
+                piece.BoundingBoxCenter = (bb.Start + bb.End) / 2;
+                piece.BoundingBoxDiagonalSize = (bb.End - bb.Start).Length();
+            }
+        }
+        model.BoundingBox = bb;
+        model.BoundingBoxCenter = (bb.Start + bb.End) / 2;
+        model.BoundingBoxDiagonalSize = (bb.End - bb.Start).Length();
+    }
+
+    /// <summary>A box with UVs — the shared body of every fixture model.</summary>
+    private static TlModel BoxModel(string name, string materialPath, float sx, float sy,
+        float sz, float yOffset = 0f)
+    {
+        var model = new TlModel(name);
+        var part = new TlPart("part");
+        var piece = new TlPiece
+        {
+            Material = 0,
+            UseTextureCoordinates = true,
+            TextureCoordinateWidth = 1,
+        };
+        // 8 corners; SCS space (y up)
+        SVector3[] c =
+        {
+            new(-sx / 2, yOffset, -sz / 2), new(sx / 2, yOffset, -sz / 2),
+            new(sx / 2, yOffset + sy, -sz / 2), new(-sx / 2, yOffset + sy, -sz / 2),
+            new(-sx / 2, yOffset, sz / 2), new(sx / 2, yOffset, sz / 2),
+            new(sx / 2, yOffset + sy, sz / 2), new(-sx / 2, yOffset + sy, sz / 2),
+        };
+        foreach (var p in c)
+        {
+            piece.Vertices.Add(new TlVertex(p)
+            {
+                Normal = SVector3.Normalize(p - new SVector3(0, yOffset + sy / 2, 0)),
+                TextureCoordinates = new List<SVector2> { new SVector2(p.X, p.Z) },
+            });
+        }
+        // 12 triangles, counter-clockwise seen from outside (SCS convention)
+        int[][] faces =
+        {
+            new[] { 4, 5, 6 }, new[] { 4, 6, 7 }, // front (+z)
+            new[] { 1, 0, 3 }, new[] { 1, 3, 2 }, // back
+            new[] { 5, 1, 2 }, new[] { 5, 2, 6 }, // right
+            new[] { 0, 4, 7 }, new[] { 0, 7, 3 }, // left
+            new[] { 7, 6, 2 }, new[] { 7, 2, 3 }, // top
+            new[] { 0, 1, 5 }, new[] { 0, 5, 4 }, // bottom
+        };
+        foreach (var f in faces)
+            piece.Triangles.Add(new TlTriangle((ushort)f[0], (ushort)f[1], (ushort)f[2]));
+        part.Pieces.Add(piece);
+        model.Parts.Add(part);
+        model.Looks[0].Materials.Add(materialPath);
+        FinishModel(model);
+        return model;
+    }
+
+    /// <summary>A .pmc collision file: one box locator covering the body.</summary>
+    private static byte[] BuildPmc(float sx, float sy, float sz)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(6u);          // version
+        w.Write(1u);          // look count
+        w.Write(1u);          // variant count
+        w.Write(0u);          // material count
+        w.Write(0u);          // piece count
+        w.Write(0u);          // look offset
+        w.Write(0u);          // variant offset
+        w.Write(0u);          // material offset
+        w.Write(0u);          // piece offset
+        long variantDefOffset = ms.Position;
+        w.Write((uint)variantDefOffset);
+
+        w.Write(1);           // locator type: box
+        w.Write(64);          // data size (pmc_locator_box_t)
+        w.Write(0u);          // alias
+        w.Write(1f);          // weight
+        w.Write(0uL);         // name token
+        w.Write(0f); w.Write(0f); w.Write(0f); // position
+        w.Write(0f); w.Write(0f); w.Write(0f); w.Write(1f); // rotation quat
+        w.Write(sx); w.Write(sy); w.Write(sz); // scale
+        w.Write(-1);          // variant terminator
+        return ms.ToArray();
+    }
+
+    // ---------------------------------------------------------------- archive
+
+    private byte[] BuildAssetsArchive(string variant)
+    {
+        var writer = new HashFsWriter();
+        string tempDir = Path.Combine(Path.GetTempPath(), "bsn-fixture-models",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // ---- the bus body + interior + mirrors (three parts of one bus)
+            SaveModel(writer, tempDir, BoxModel("body",
+                "/vehicle/truck/fixture_bus/materials/body.mat", 2.5f, 3.2f, 12f),
+                "/vehicle/truck/fixture_bus/body",
+                BuildPmc(2.5f, 3.2f, 12f));
+            SaveModel(writer, tempDir, BoxModel("int",
+                "/vehicle/truck/fixture_bus/materials/int.mat", 2.2f, 2.2f, 6f),
+                "/vehicle/truck/fixture_bus/int");
+            SaveModel(writer, tempDir, BoxModel("spion",
+                "/automat/ff/ff0000000000000f.mat", 0.9f, 0.5f, 0.3f),
+                "/vehicle/truck/fixture_bus/spion");
+
+            // ---- a building and a tree for the map
+            SaveModel(writer, tempDir, BoxModel("building",
+                "/model/fixture/materials/wall.mat", 10f, 8f, 10f),
+                "/model/fixture/building",
+                BuildPmc(10f, 8f, 10f));
+            SaveModel(writer, tempDir, BoxModel("tree",
+                "/model/fixture/materials/leaf.mat", 2f, 5f, 2f),
+                "/model/fixture/tree");
+
+            // ---- the AI traffic car
+            SaveModel(writer, tempDir, BoxModel("car",
+                "/vehicle/ai/fixture_car/car.mat", 1.8f, 1.6f, 4.2f),
+                "/vehicle/ai/fixture_car/car");
+
+            // ---- materials + tobj + dds
+            AddMat(writer, "/vehicle/truck/fixture_bus/materials/body.mat",
+                "eut2.truckpaint", "/vehicle/truck/fixture_bus/textures/livery.tobj",
+                "0.5 0.1 0.1");
+            AddMat(writer, "/vehicle/truck/fixture_bus/materials/int.mat",
+                "eut2.dif.spec", "/vehicle/truck/fixture_bus/textures/int.tobj", "0.9 0.9 0.9");
+            AddMat(writer, "/model/fixture/materials/wall.mat",
+                "eut2.dif.spec", "/model/fixture/materials/wall.tobj", "1 1 1");
+            AddMat(writer, "/model/fixture/materials/leaf.mat",
+                "eut2.dif.spec", "/model/fixture/materials/leaf.tobj", "0.1 0.6 0.1");
+            AddMat(writer, "/vehicle/ai/fixture_car/car.mat",
+                "eut2.dif.spec", "/vehicle/ai/fixture_car/car.tobj", "0.2 0.2 0.8");
+            AddTobj(writer, "/vehicle/truck/fixture_bus/textures/livery.tobj",
+                "/vehicle/truck/fixture_bus/textures/livery.dds");
+            AddTobj(writer, "/vehicle/truck/fixture_bus/textures/int.tobj",
+                "/vehicle/truck/fixture_bus/textures/int.dds");
+            AddTobj(writer, "/model/fixture/materials/wall.tobj",
+                "/model/fixture/materials/wall.dds");
+            AddTobj(writer, "/model/fixture/materials/leaf.tobj",
+                "/model/fixture/materials/leaf.dds");
+            AddTobj(writer, "/vehicle/ai/fixture_car/car.tobj",
+                "/vehicle/ai/fixture_car/car.dds");
+            AddDds(writer, "/vehicle/truck/fixture_bus/textures/livery.dds",
+                (200, 30, 30), (240, 220, 40));
+            AddDds(writer, "/vehicle/truck/fixture_bus/textures/int.dds",
+                (40, 40, 48), (200, 200, 210));
+            AddDds(writer, "/model/fixture/materials/wall.dds",
+                (220, 210, 190), (180, 170, 150));
+            AddDds(writer, "/model/fixture/materials/leaf.dds",
+                (30, 120, 40), (90, 160, 60));
+            AddDds(writer, "/vehicle/ai/fixture_car/car.dds",
+                (40, 60, 200), (200, 200, 220));
+
+            // ---- model definitions (map units -> .pmd)
+            writer.AddFile("/model/fixture/props.sii", Encoding.UTF8.GetBytes(
+                "SiiNunit\n{\n" +
+                "model_data : .fixture.building\n{\n\tmodel: \"/model/fixture/building.pmd\"\n}\n" +
+                "model_data : .fixture.tree\n{\n\tmodel: \"/model/fixture/tree.pmd\"\n}\n" +
+                "}\n"));
+
+            // ---- the vehicle def chain
+            writer.AddFile("/def/vehicle/truck/fixture_bus/data.sii", Encoding.UTF8.GetBytes(
+                "SiiNunit\n{\n" +
+                "accessory_cabin_data : .fixture_bus.cabin\n{\n\text_model: \"/vehicle/truck/fixture_bus/body.pmd\"\n}\n" +
+                "accessory_interior_data : .fixture_bus.interior\n{\n\text_model: \"/vehicle/truck/fixture_bus/int.pmd\"\n}\n" +
+                "accessory_mirror_data : .fixture_bus.mirror\n{\n\text_model: \"/vehicle/truck/fixture_bus/spion.pmd\"\n}\n" +
+                "}\n"));
+
+            // ---- an AI traffic vehicle
+            writer.AddFile("/def/vehicle/truck/fixture_traffic.sii", Encoding.UTF8.GetBytes(
+                "SiiNunit\n{\n" +
+                "traffic_vehicle : .fixture_car\n{\n\tmodel: \"/vehicle/ai/fixture_car/car.pmd\"\n}\n" +
+                "}\n"));
+
+            if (variant == "missingmodel")
+            {
+                // gameplay.json will reference this; the entry is absent on purpose
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+
+        // the REAL-WORLD QUIRKS: split directory listing fragments + a
+        // duplicated file entry (the BSN ASSETS packs ship both)
+        writer.AddDirectoryFragment("/vehicle", "*truck\n*ai");
+        writer.AddDirectoryFragment("/vehicle", "*upgrade");
+        writer.AddDirectoryFragment("/vehicle/truck", "*fixture_bus");
+        writer.AddDirectoryFragment("/model", "*fixture");
+        writer.AddDuplicateFile("/model/fixture/props.sii",
+            Encoding.UTF8.GetBytes("SiiNunit\n{\n}\n")); // shadowed by the real one
+
+        return writer.ToBytes();
+    }
+
+    private static void SaveModel(HashFsWriter writer, string tempDir, TlModel model,
+        string basePath, byte[]? pmc = null)
+    {
+        model.Save(tempDir);
+        writer.AddFile(basePath + ".pmd", File.ReadAllBytes(
+            Path.Combine(tempDir, model.Name + ".pmd")));
+        writer.AddFile(basePath + ".pmg", File.ReadAllBytes(
+            Path.Combine(tempDir, model.Name + ".pmg")));
+        if (pmc != null)
+            writer.AddFile(basePath + ".pmc", pmc);
+        File.Delete(Path.Combine(tempDir, model.Name + ".pmd"));
+        File.Delete(Path.Combine(tempDir, model.Name + ".pmg"));
+    }
+
+    private static void AddMat(HashFsWriter writer, string path, string effect,
+        string texture, string diffuse)
+    {
+        writer.AddFile(path, Encoding.UTF8.GetBytes(
+            $"material : \"{effect}\"\n{{\n\ttexture[0] : \"{texture}\"\n" +
+            $"\ttexture_name[0] : \"texture_base\"\n\tdiffuse : {{ {diffuse} }}\n" +
+            "\tshininess : 80\n}}\n"));
+    }
+
+    private static void AddTobj(HashFsWriter writer, string path, string ddsPath)
+    {
+        var tobj = new TlTobj
+        {
+            Type = TobjType.Map2D,
+            ColorSpace = 1, // srgb
+        };
+        tobj.TexturePaths.Add(ddsPath);
+        string temp = Path.GetTempFileName();
+        tobj.Save(temp);
+        writer.AddFile(path, File.ReadAllBytes(temp));
+        File.Delete(temp);
+    }
+
+    private static void AddDds(HashFsWriter writer, string path,
+        (byte R, byte G, byte B) a, (byte R, byte G, byte B) b)
+    {
+        writer.AddFile(path, DdsFixtureEncoder.Encode8x8Bc1(a, b), compress: false);
+    }
+
+    // -------------------------------------------------------------------- map
+
+    private byte[] BuildMapArchive(string variant)
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "bsn-fixture-map",
+            Guid.NewGuid().ToString("N"));
+        string mapDir = Path.Combine(tempRoot, "map");
+        Directory.CreateDirectory(mapDir);
+        try
+        {
+            var map = new Map("fixture");
+            // a road ring: 4 segments the traffic can steer along
+            Road.Add(map, new SVector3(0, 0, 0), new SVector3(0, 0, 150), "twoway");
+            Road.Add(map, new SVector3(0, 0, 150), new SVector3(150, 0, 150), "twoway");
+            Road.Add(map, new SVector3(150, 0, 150), new SVector3(150, 0, 0), "twoway");
+            Road.Add(map, new SVector3(150, 0, 0), new SVector3(0, 0, 0), "twoway");
+            Road.Add(map, new SVector3(0, 0, 0), new SVector3(0, 0, -150), "twoway");
+            Road.Add(map, new SVector3(0, 0, -150), new SVector3(-150, 0, -150), "twoway");
+            Road.Add(map, new SVector3(-150, 0, -150), new SVector3(-150, 0, 0), "twoway");
+            Road.Add(map, new SVector3(-150, 0, 0), new SVector3(0, 0, 0), "twoway");
+
+            // static models: buildings around the road + a tree
+            Model.Add(map, new SVector3(20, 0, 30), 0f, "fixture.building", "default", "default");
+            Model.Add(map, new SVector3(40, 0, 80), 0f, "fixture.building", "default", "default");
+            Model.Add(map, new SVector3(-30, 0, -60), 0f, "fixture.building", "default", "default");
+            Model.Add(map, new SVector3(10, 0, 60), 0f, "fixture.tree", "default", "default");
+            Model.Add(map, new SVector3(60, 0, -20), 0f, "fixture.tree", "default", "default");
+
+            // terrain along one road (flat — the height grid samples 0)
+            Terrain.Add(map, new SVector3(0, 0, 0), new SVector3(0, 0, 150),
+                "grass", 20f, 20f);
+
+            map.Save(mapDir);
+
+            string mbd = Path.Combine(mapDir, "fixture.mbd");
+            if (variant == "badversion")
+            {
+                // a map saved by a NEWER game: the loader must reject it with
+                // an actionable version message
+                byte[] bytes = File.ReadAllBytes(mbd);
+                BitConverter.GetBytes(900u).CopyTo(bytes, 0);
+                File.WriteAllBytes(mbd, bytes);
+            }
+
+            using var zipMs = new MemoryStream();
+            using (var zip = new ZipArchive(zipMs, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (string file in Directory.GetFiles(mapDir, "*", SearchOption.AllDirectories))
+                {
+                    string rel = "map/" + Path.GetRelativePath(mapDir, file).Replace('\\', '/');
+                    zip.CreateEntryFromFile(file, rel, CompressionLevel.Optimal);
+                }
+            }
+            return zipMs.ToArray();
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, true);
+        }
+    }
+
+    // ---------------------------------------------------------------- sidecar
+
+    private string BuildGameplayJson(string variant)
+    {
+        string vehicleModels = variant == "missingmodel"
+            ? "\"/vehicle/truck/fixture_bus/NOT_PRESENT\""
+            : "\"/vehicle/truck/fixture_bus/body\", \"/vehicle/truck/fixture_bus/int\", \"/vehicle/truck/fixture_bus/spion\"";
+        return $$"""
+        {
+          "format": 1,
+          "name": "Synthetic SCS Fixture",
+          "map": "fixture",
+          "vehicle": {
+            "name": "fixture_bus",
+            "models": [{{vehicleModels}}],
+            "wheels": [
+              {"pos": [1.1, 0.55, 4.2], "radius": 0.55, "steered": true},
+              {"pos": [-1.1, 0.55, 4.2], "radius": 0.55, "steered": true},
+              {"pos": [1.1, 0.55, -3.9], "radius": 0.55, "steered": false},
+              {"pos": [-1.1, 0.55, -3.9], "radius": 0.55, "steered": false}
+            ]
+          },
+          "spawn": {"pos": [4.0, 0.0, 20.0], "yaw": 3.14159},
+          "stops": [
+            {"name": "Depot Stop", "pos": [8.0, 0.0, 40.0], "radius": 10.0},
+            {"name": "Market Stop", "pos": [8.0, 0.0, 120.0], "radius": 10.0},
+            {"name": "North Stop", "pos": [-8.0, 0.0, -120.0], "radius": 10.0}
+          ],
+          "fuel_stations": [{"name": "Depot Fuel", "pos": [-8.0, 0.0, 30.0]}],
+          "economy": {"fare": 4200, "crash_cost": 9000, "start_money": 60000,
+                      "board_batch": 5, "fuel_refill_cost": 2500,
+                      "currency_symbol": "$", "traffic_count": 8, "traffic_speed_kmh": 40},
+          "sky_color": [0.55, 0.72, 0.94], "ambient_color": [1.0, 0.98, 0.92]
+        }
+        """;
+    }
+}

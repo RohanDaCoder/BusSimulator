@@ -10,3 +10,13 @@ game/fonts/
 *.bspk
 __pycache__/
 .DS_Store
+
+# C# build outputs (the .NET project and the vendored TruckLib build in place)
+**/bin/
+**/obj/
+*.user
+
+# SCS content directories — NEVER commit, vendor or redistribute mod assets
+# (see docs/CONTENT.md): the engine loads them from where the player put them
+content/
+*.scs
