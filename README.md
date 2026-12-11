@@ -1,86 +1,64 @@
-# Bus Simulator — Engine (Godot 4.7.2, desktop)
+<div align="center">
 
-A clean-room bus-simulator engine — **Godot 4.7.2 (.NET, GDScript + C#),
-desktop-first (Linux + Windows)**. The model is
-[reVC](https://github.com/mrxenginner/reVC) (the open GTA:VC engine):
-**this repository is only an engine — it ships no game content at all.**
-Maps, roads, terrain, buildings, stops, buses, sounds and gameplay values
-ALL come from the SCS mod archives each player provides (ETS2 1.48 content
-— a directory of `.scs` files plus a small `gameplay.json` sidecar; the BSN
-Bangladesh mod is the reference source). The engine is English-first and
-content-agnostic: any world, any bus, any currency — the content decides
-([docs/CONTENT.md](docs/CONTENT.md) documents the formats, the cache, the
-licensing and the Android plan).
+# Bus Simulator
 
-> Formerly a Bevy/wasm web build; the web target was dropped with the
-> engine rewrite (see AGENTS.md §6 for the reasons — threaded wasm needs
-> COOP/COEP headers GitHub Pages doesn't give). Desktop-first now.
+A clean-room bus-simulator engine (Godot 4.7 .NET, desktop-first). It ships no content — every map, bus and sound is loaded from the player's SCS mod archives.
 
-## Quick start (player)
+[![CI](https://img.shields.io/github/actions/workflow/status/RohanDaCoder/BusSimulator/game.yml?style=for-the-badge)](https://github.com/RohanDaCoder/BusSimulator/actions)
+[![Release](https://img.shields.io/github/v/release/RohanDaCoder/BusSimulator?style=for-the-badge)](https://github.com/RohanDaCoder/BusSimulator/releases)
+[![License](https://img.shields.io/badge/license-GPL--2.0-blue?style=for-the-badge)](docs/CONTENT.md#licensing)
+[![Stars](https://img.shields.io/github/stars/RohanDaCoder/BusSimulator?style=for-the-badge)](https://github.com/RohanDaCoder/BusSimulator/stargazers)
 
-1. Put the mod's `.scs` archives in one directory (map + models +
-   definitions + the assets that contain your bus), plus the optional
-   `gameplay.json` sidecar (economy, stops, spawn — see
-   [docs/CONTENT.md](docs/CONTENT.md)). For the BSN mod, the file list is
-   published at <https://aramit.org/manifest.json>; verify sizes/hashes
-   against it. No build step — the engine reads the archives directly.
+![Title screen](docs/screenshots/title.png)
+![Drive HUD](docs/screenshots/drive-hud.png)
 
-2. Run the engine with the content:
-   ```
-   godot --path game -- --scs=/path/to/my-content
-   ```
-   …or use a release export and load the directory in **Load Content…**
-   (directory, URL of a .zip of archives, or one of your recent content
-   sets — the last one is remembered across runs).
+</div>
 
-3. Click **Drive** (or press Enter).
+## What is this?
 
-## Self-updates
+Bus Simulator is a clean-room bus-simulator **engine** built on Godot 4.7.2 (.NET) — GDScript gameplay, a C# content layer, desktop-first Linux + Windows. The model is [reVC](https://github.com/mrxenginner/reVC) (the open GTA:VC engine): **this repository is only an engine — it ships no bus, no map, no sound and no gameplay values.** Everything comes from a content directory of `.scs` archives the player provides (ETS2 1.47–1.48, map format 898) plus an optional `gameplay.json` sidecar; the BSN Bangladesh mod is the reference content set. The engine is English-first and content-agnostic — any world, any bus, any currency; the content decides.
 
-Release builds check for a newer version on every launch. Each GitHub
-release ships a small `bs_update.json` manifest (asset URL, SHA-256,
-size, notes link), and the game fetches
-`…/releases/latest/download/bs_update.json` — a plain asset download with
-**no GitHub API calls and no login** (the API is rate-limited; a static
-asset is not). When an update is found, a board offers three choices:
+```mermaid
+graph LR
+    Content["player content directory<br/>(.scs archives + gameplay.json)"] --> Layer["C# content layer<br/>(vendored TruckLib)"]
+    Layer --> Cache["user:// cache<br/>(.res meshes / .png textures)"]
+    Layer --> World["Godot world<br/>(regions, roads, traffic, bus)"]
+```
 
-- **Update now** — download → SHA-256 check → swap → restart. The exports
-  are single self-contained executables (the `.pck` is embedded), so the
-  update is one file: on **Windows** the running `.exe` is renamed to
-  `.old` (cleaned up on the next boot) and the new one written under the
-  original name; on **Linux** the running file is simply deleted and
-  rewritten in place, then marked executable.
-- **Play current version** — dismiss for this session; asked again next
-  launch.
-- **Remind me in 24 hours** — writes a `bs_update_delay` timestamp into
-  the Godot `user://` config directory; the board stays hidden until it
-  passes (the release manifest can retune the hours).
+[docs/CONTENT.md](docs/CONTENT.md) documents the formats, the sidecar, the cache, licensing and the Android plan in full. (Formerly a Bevy/wasm web build; the web target was dropped with the engine rewrite.)
 
-Offline, rate-limited or behind a proxy? The game just plays the current
-version — the check never blocks or crashes the boot.
+## Quick start
+
+**Players** — no build step:
+
+1. Download the latest export from [Releases](https://github.com/RohanDaCoder/BusSimulator/releases) — a single self-contained executable (Windows `.exe` / Linux binary; the `.pck` is embedded).
+2. Put the mod's `.scs` archives in one directory, plus the optional `gameplay.json` sidecar (economy, stops, spawn — see [docs/CONTENT.md](docs/CONTENT.md)). For the BSN mod the file list is published at <https://aramit.org/manifest.json>; verify sizes/hashes against it. Note: the map archive was not publicly hosted at the time of writing — without it the engine runs the documented fallbacks (no world geometry, the fallback bus body, a clear error in the log).
+3. Launch, point **Load Content…** at the directory (or start with `--scs=DIR`), wait for the screen to auto-close, and hit **Drive**.
+
+**From source:** `godot --path game -- --scs=/path/to/my-content` (needs the .NET build first — see [Development](#development)).
 
 ## The screens
 
-- **Title** — destination board with the roll sign and the loaded pack's
-  manifest; **Drive / Load Content… / Settings / Quit**.
-- **Load Content** — pack loader: file path + browser, download URL, and
-  recent packs. A successful load closes the screen automatically and
-  unlocks Drive.
-- **Settings** — master volume, mute, fullscreen, V-Sync (applied live,
-  persisted across runs).
+- **Title** — destination board with the roll sign and the loaded pack's manifest; **Drive / Load Content… / Settings / Quit**.
+- **Load Content** — pack loader: local path + browser, download URL, and recent packs (the last one is remembered across runs). A successful load closes the screen automatically and unlocks Drive.
+- **Settings** — master volume, mute, fullscreen, V-Sync — applied live, persisted across runs.
 - **Pause** (Esc while driving) — resume / settings / main menu / quit.
-- **Update** — the launch check's board: update now / play the current
-  version / remind me later (see *Self-updates* above).
-- **Drive HUD** — next-stop destination sign with distance, cash readout,
-  instrument cluster (speed, passengers, crashes, distance, fuel) and a
-  controls hint that fades away.
+- **Update** — the launch check's board: update now / play current version / remind me later.
+- **Drive HUD** — next-stop destination sign with distance, cash readout, instrument cluster (speed, passengers, crashes, distance, fuel) and a controls hint that fades away.
 
 ## Controls
 
-W/S/A/D or arrows — drive · SPACE handbrake · H horn · C camera (chase /
-driver / cinematic) · R reset to spawn · M mute · ENTER confirm · ESC
-pause / back. Pull over at stops to board passengers and earn the fare;
-stop at a fuel station to refuel.
+W/S/A/D or arrows — drive · SPACE handbrake · H horn · C camera (chase / driver / cinematic) · R reset to spawn · M mute · ENTER confirm · ESC pause / back. F3 — debug overlay; F4 — verbose log; F5 — collision wireframes. Pull over at stops to board passengers and earn the fare; stop at a fuel station to refuel.
+
+## Self-updates
+
+Release builds check for a newer version on every launch by fetching `…/releases/latest/download/bs_update.json` — a plain asset download, no GitHub API calls and no login. When an update is found, a board offers three choices:
+
+- **Update now** — download → SHA-256 check → swap → restart. The exports are single self-contained executables, so the update is one file: on **Windows** the running `.exe` is renamed to `.old` (cleaned up on the next boot); on **Linux** the running file is rewritten in place and marked executable.
+- **Play current version** — dismiss for this session; asked again next launch.
+- **Remind me in 24 hours** — writes a delay timestamp into the `user://` config directory; the board stays hidden until it passes (the release manifest can retune the hours).
+
+Offline, rate-limited or behind a proxy? The game just plays the current version — the check never blocks or crashes the boot.
 
 ## CLI flags
 
@@ -95,42 +73,84 @@ stop at a fuel station to refuel.
 | `--update-url=URL` | point the self-updater at another manifest (end-to-end testing; also lifts the editor/headless guards) |
 | `--update-auto` | install a found update without waiting for a click (testing) |
 | `--debug` | verbose `dlog` logging (F4 toggles at runtime) |
-| `--host` / `--join ADDR` | multiplayer skeleton smoke test (see below) |
-
-F3 — on-screen debug overlay (fps, entity/asset counts, bus state, the
-recent log tail).
+| `--host` / `--join ADDR` | multiplayer skeleton smoke test (see [Multiplayer](#multiplayer-planned)) |
 
 ## Development (CLI only — no editor needed)
 
 ```sh
-python3 tools/font_build.py                # first: UI fonts (generated, never committed — needs fonttools)
-dotnet build game/BusSimulator.csproj      # the C# content layer (TruckLib vendored; .NET 8 SDK)
-godot --headless --path game --import      # then: class cache
-godot --headless --path game res://tests/test_scene.tscn   # 190 checks, exit-code gate
-godot --headless --path game res://tests/test_scene.tscn -- --scs=/path/to/content  # + the real-content integration
+pip install fonttools                       # UI fonts are generated, never committed
+python3 tools/font_build.py                 # generate them (CI does this before --import)
+dotnet build game/BusSimulator.csproj       # the C# content layer (TruckLib vendored; .NET 8 SDK)
+godot --headless --path game --import       # class cache
+godot --headless --path game res://tests/test_scene.tscn               # 190 checks
+godot --headless --path game res://tests/test_scene.tscn -- --scs=DIR  # + real-content integration
 ```
 
-The suite parses every script in the project, unit-tests the SCS archive
-loaders (union index, duplicate hash, wrong map version, stale caches) and
-asset converters (PMD/PMG mirroring, MAT/TOBJ/BC1 DDS, PMC collision), the
-road network (including the deterministic traffic LCG), writes a synthetic
-`.scs` content set on the fly (a v898 map ZIP plus a HashFS assets archive
-with real-world quirks), verifies the full screen flow (title → load
-content → auto-close → drive → pause → settings) and boots the whole app on
-the synthetic set, then — with `--scs=` — loads the player's real archives,
-builds the world and smoke-drives the bus.
-Each area is its own file under `game/tests/` — one suite per purpose
-(extending the shared `TestCase` base, fixtures in `tests/helpers/`),
-aggregated by a slim coordinator.
-See `AGENTS.md` for the full workflow, the architecture invariants
-(world-space traffic, standalone camera, the mirroring rules) and the
-GDScript pitfalls this engine's history discovered.
+The suite parses every script in the project, unit-tests the SCS archive loaders and asset converters (PMD/PMG mirroring, MAT/TOBJ/BC1 DDS, PMC collision), the deterministic traffic network, and the full screen flow — on a synthetic `.scs` content set generated in code; with `--scs=` it then loads the player's real archives, builds the world and smoke-drives the bus. Each area is its own file under `game/tests/`; the exit code is the gate (CI runs the same suite). See [AGENTS.md](AGENTS.md) for the architecture invariants, the workflow rules and the GDScript pitfalls this engine's history discovered.
 
 ## Multiplayer (planned)
 
-Single-player is stable and verified first. The `Net` autoload already
-hosts/joins ENet sessions from the CLI and prints the connection
-lifecycle for a two-instance headless test; gameplay replication
-(host-authoritative traffic — the sim is deterministic — and a
-synchronizer on the bus, which already owns the whole run state) is the
-next milestone. See AGENTS.md §5.
+Single-player is stable and verified first. The `Net` autoload already hosts/joins ENet sessions from the CLI (`--host` / `--join <addr>`, port 24565) and prints the connection lifecycle for a two-instance headless test. Gameplay replication (host-authoritative traffic — the sim is deterministic — and a synchronizer on the bus, which already owns the whole run state) is the next milestone. See AGENTS.md §5.
+
+## Project structure
+
+```
+.agents/
+  skills/
+.github/
+  workflows/
+docs/
+  screenshots/
+  CONTENT.md
+game/
+  autoload/
+  core/
+  scenes/
+  src/
+  tests/
+  BusSimulator.csproj
+  export_presets.cfg
+  icon.svg
+  icon.svg.import
+  project.godot
+third_party/
+  TruckLib/
+tools/
+  font_build.py
+  font_tnum.py
+  font_tracking.py
+  update_manifest.py
+.gitignore
+AGENTS.md
+README.md
+requirements.txt
+skills-lock.json
+```
+
+## Documentation
+
+| Resource | Description |
+|----------|-------------|
+| [AGENTS.md](AGENTS.md) | The engineering rulebook: architecture invariants, the CLI-only workflow, the GDScript pitfalls, CI and the tag-based release design |
+| [docs/CONTENT.md](docs/CONTENT.md) | The full content documentation: archive formats, the `gameplay.json` sidecar, the cache, licensing and the Android plan |
+| [Releases](https://github.com/RohanDaCoder/BusSimulator/releases) | Tag-based releases: Windows + Linux exports, `SHA256SUMS.txt`, and the self-updater manifest `bs_update.json` |
+
+## Contributing
+
+Contributions go through the usual branch → pull-request flow. Read [AGENTS.md](AGENTS.md) first — it is the rulebook this repo runs on: English only, CLI-only development (the editor GUI is never needed), the mandatory test gate, and tag-only releases. The tooling skills are tracked in `skills-lock.json`; `npx skills install` restores them on a fresh clone.
+
+<a href="https://github.com/RohanDaCoder/BusSimulator/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=RohanDaCoder/BusSimulator" />
+</a>
+
+## License
+
+The engine code in this repository is distributed under **GPL-2.0**: the C# content layer links the vendored [TruckLib](third_party/TruckLib/) (`third_party/TruckLib/LICENSE`), so binary distributions must ship the corresponding source. The full statement is in [docs/CONTENT.md](docs/CONTENT.md#licensing). BSN mod assets are **not** licensed to this project and are never committed, vendored or redistributed — the engine reads them from wherever the player installed them.
+
+---
+
+<div align="center">
+
+[![Star History Chart](https://api.star-history.com/svg?repos=RohanDaCoder/BusSimulator&type=Date)](https://star-history.com/#RohanDaCoder/BusSimulator&Date)
+
+</div>
