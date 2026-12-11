@@ -309,6 +309,11 @@ func _build_instances() -> int:
                         var local: Vector2 = colliders[i]
                         var radius := (colliders[i + 1] as Vector2).x
                         if radius > 0.0 and bool(inst.get("solid", true)):
+                                # the instance transform carries the map item's
+                                # scale — the local circle center rides it, and
+                                # so must the radius (a 2x building, a 2x circle)
+                                var sc := t.basis.get_scale()
+                                radius *= absf((sc.x + sc.z) * 0.5)
                                 var world := t * Vector3(local.x, 0.0, local.y)
                                 if radius >= 9.0 and net.near_marker(world.x, world.z, radius + 6.0):
                                         n_footprint += 1

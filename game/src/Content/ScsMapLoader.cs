@@ -168,44 +168,76 @@ public sealed class ScsMapLoader
     private string ExtractMapToCache(string mbdPath)
     {
         string cacheRoot = ProjectSettings.GlobalizePath("user://cache/map-extract");
-        // The key covers the mod SET, not just the mbd path: two mods with
-        // the same-named map must not share an extraction, and a changed
-        // archive set (a mod update) re-extracts instead of serving the
-        // stale sectors it extracted last time.
+        // Content-addressed: the key hashes every map/ entry's name and BYTES
+        // across the archive set. A path or mod-hash key (names + sizes)
+        // cannot see same-size sector edits, and two mods may share a map
+        // name — any content change must re-extract, never serve the stale
+        // sectors extracted last time. (The asset cache keeps the cheaper
+        // index identity: hashing the multi-GB ASSETS archives per load
+        // would cost more than it saves.)
         string target = Path.Combine(cacheRoot,
-            ScsArchiveSet.Sha256(mbdPath + "|" + _archives.ModHash())[..16], "map");
+            ScsArchiveSet.Sha256(mbdPath + "|" + MapContentStamp())[..16], "map");
         string mbdDiskPath = Path.Combine(target, Path.GetFileName(mbdPath));
         if (File.Exists(mbdDiskPath))
-            return mbdDiskPath; // already extracted
+            return mbdDiskPath; // already extracted, for exactly this content
 
         Directory.CreateDirectory(target);
         foreach (var arc in _archives.Archives)
         {
             foreach (var entry in arc.ListDirectory("map"))
-                ExtractTree(arc, "map", entry, target);
+                WalkMapTree(arc, "map", entry, target, null);
         }
         return mbdDiskPath;
     }
 
-    private int ExtractTree(ScsArchive arc, string parent, string entryName, string target)
+    /// <summary>SHA-256 over every map/ entry (name + bytes) in the set.</summary>
+    private string MapContentStamp()
+    {
+        using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(
+            System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (var arc in _archives.Archives)
+            foreach (var entry in arc.ListDirectory("map"))
+                WalkMapTree(arc, "map", entry, null, sha);
+        return Convert.ToHexString(
+            sha.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// One walk of the archive set's map/ tree: extracts every file under
+    /// <paramref name="target"/> (when given) and/or feeds name + bytes into
+    /// <paramref name="sha"/> (when given).
+    /// </summary>
+    private int WalkMapTree(ScsArchive arc, string parent, string entryName, string? target,
+        System.Security.Cryptography.IncrementalHash? sha)
     {
         string full = entryName.StartsWith("*")
             ? parent + "/" + entryName[1..]
             : parent + "/" + entryName;
-        string diskPath = Path.Combine(target, entryName.TrimStart('*'));
+        string? diskPath = target == null ? null : Path.Combine(target, entryName.TrimStart('*'));
         int count = 0;
         if (entryName.StartsWith('*'))
         {
-            Directory.CreateDirectory(diskPath);
+            if (diskPath != null)
+                Directory.CreateDirectory(diskPath);
             foreach (var child in arc.ListDirectory(full))
-                count += ExtractTree(arc, full, child, diskPath);
+                count += WalkMapTree(arc, full, child, diskPath, sha);
         }
         else
         {
             try
             {
-                File.WriteAllBytes(diskPath, arc.ReadAllBytes(full));
-                count++;
+                byte[] bytes = arc.ReadAllBytes(full);
+                if (sha != null)
+                {
+                    sha.AppendData(System.Text.Encoding.UTF8.GetBytes(full));
+                    sha.AppendData(BitConverter.GetBytes(bytes.Length));
+                    sha.AppendData(bytes);
+                }
+                if (diskPath != null)
+                {
+                    File.WriteAllBytes(diskPath, bytes);
+                    count++;
+                }
             }
             catch (FileNotFoundException)
             {

@@ -429,7 +429,11 @@ public sealed partial class ScsFixtureWriter : GodotObject
 
             // static models: buildings around the road + a tree
             Model.Add(map, new SVector3(20, 0, 30), 0f, "building", "default", "default");
-            Model.Add(map, new SVector3(40, 0, 80), 0f, "building", "default", "default");
+            // the second building is scaled 2x: a scaled map item must scale
+            // its collision circle with it (the 10x10 box's 7.07 m
+            // half-diagonal doubles to ~14.14 m)
+            Model.Add(map, new SVector3(40, 0, 80), 0f, "building", "default", "default")
+                .Scale = new SVector3(2f, 2f, 2f);
             Model.Add(map, new SVector3(-30, 0, -60), 0f, "building", "default", "default");
             Model.Add(map, new SVector3(10, 0, 60), 0f, "tree", "default", "default");
             Model.Add(map, new SVector3(60, 0, -20), 0f, "tree", "default", "default");
