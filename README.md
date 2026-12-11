@@ -123,7 +123,6 @@ tools/
 .gitignore
 AGENTS.md
 README.md
-requirements.txt
 skills-lock.json
 ```
 
