@@ -182,7 +182,7 @@ func roll_led() -> void:
                         .set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
-## A pack-load failure from outside this screen (a --bspack= that failed at
+## A pack-load failure from outside this screen (a --scs= that failed at
 ## boot): show the reason persistently — the toast alone is too short-lived
 ## for a message the player may need to read twice.
 func show_warning(text: String) -> void:

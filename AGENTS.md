@@ -46,8 +46,9 @@ GUI is never needed and never to be opened by an agent.
 Every workflow below is a shell command. Godot 4.7.2 stable is pinned:
 
 ```sh
-GODOT=Godot_v4.7.2-stable_linux.x86_64   # download once:
-# https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+GODOT=Godot_v4.7.2-stable_mono_linux.x86_64   # download once (the .NET build:
+# the C# content layer needs the mono runtime — the plain build cannot run it):
+# https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_mono_linux_x86_64.zip
 ```
 
 **After any script change, run the checks in this order:**
@@ -68,7 +69,7 @@ $GODOT --headless --path game --import
 #     from NuGet — a plain clone builds offline after the first restore):
 dotnet build game/BusSimulator.csproj
 
-# 2. full test suite (185 checks headless: one suite per file under tests/ —
+# 2. full test suite (190 checks headless: one suite per file under tests/ —
 #    parse-every-script, RoadNetwork units incl. the deterministic traffic
 #    LCG, the SCS loader battery (union index, duplicate hash, missing dir,
 #    bad version), the asset converters (PMD/PMG, MAT/TOBJ/BC1 DDS, PMC
@@ -98,7 +99,7 @@ debug overlay, F4 the verbose log, F5 the collision wireframe view.
 **Visual check (CLI, no editor):** the game saves its own screenshots.
 `--ui=SCREEN` (title / load / load-error / settings / pause / update)
 brings a specific screen up
-before `--shot` captures it (`load-error` re-tries a failed `--bspack=` so
+before `--shot` captures it (`load-error` re-tries a failed `--scs=` so
 the status line shows the rejection reason; `update` opens the update
 board with a synthetic manifest); a drive HUD shot is
 `--auto-start --demo` (+ `--at=X,Z[,YAW]` for a road spot — the pack spawn is

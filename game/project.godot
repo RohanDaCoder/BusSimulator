@@ -1,6 +1,6 @@
 ; Engine configuration file.
 ; Bus Simulator (Godot 4.7.2, desktop-first) - the engine ships no content;
-; every map, bus and sound comes from a .bspk resource pack (docs/PACK_SPEC.md).
+; every map, bus and sound comes from a directory of .scs archives (docs/CONTENT.md).
 
 config_version=5
 

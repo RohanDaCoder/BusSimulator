@@ -103,18 +103,22 @@ recent log tail).
 ## Development (CLI only — no editor needed)
 
 ```sh
-python3 tools/font_build.py   # first: UI fonts (generated, never committed — needs fonttools)
-godot --headless --path game --import        # then: class cache
-godot --headless --path game res://tests/test_scene.tscn   # 150 checks, exit-code gate
-godot --headless --path game res://tests/test_scene.tscn -- --bspack=pack.bspk   # 126 incl. the real-pack integration
+python3 tools/font_build.py                # first: UI fonts (generated, never committed — needs fonttools)
+dotnet build game/BusSimulator.csproj      # the C# content layer (TruckLib vendored; .NET 8 SDK)
+godot --headless --path game --import      # then: class cache
+godot --headless --path game res://tests/test_scene.tscn   # 190 checks, exit-code gate
+godot --headless --path game res://tests/test_scene.tscn -- --scs=/path/to/content  # + the real-content integration
 ```
 
-The suite parses every script in the project, unit-tests the BMSH mesh
-format / coordinate mirroring / road network (including the deterministic
-traffic LCG), writes a synthetic `.bspk` STORED zip on the fly, verifies the
-full screen flow (title → load content → auto-close → drive → pause →
-settings) and boots the whole app on the synthetic pack, then — with
-`--bspack=` — loads a real pack, builds the world and smoke-drives the bus.
+The suite parses every script in the project, unit-tests the SCS archive
+loaders (union index, duplicate hash, wrong map version, stale caches) and
+asset converters (PMD/PMG mirroring, MAT/TOBJ/BC1 DDS, PMC collision), the
+road network (including the deterministic traffic LCG), writes a synthetic
+`.scs` content set on the fly (a v898 map ZIP plus a HashFS assets archive
+with real-world quirks), verifies the full screen flow (title → load
+content → auto-close → drive → pause → settings) and boots the whole app on
+the synthetic set, then — with `--scs=` — loads the player's real archives,
+builds the world and smoke-drives the bus.
 Each area is its own file under `game/tests/` — one suite per purpose
 (extending the shared `TestCase` base, fixtures in `tests/helpers/`),
 aggregated by a slim coordinator.
