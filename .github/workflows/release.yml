@@ -80,13 +80,19 @@ jobs:
       # "contains C# files but no solution file" and still writes an exe whose
       # C# scripts cannot load - that is the v0.8.0 crash. The solution is
       # gitignored (generated), so a fresh CI clone must create it here.
+      #
+      # Do NOT use `dotnet new sln`: when the runner shares one dotnet root
+      # between SDKs, the newest template pack wins and emits .slnx, which
+      # Godot cannot see. The classic header is enough; `dotnet sln add`
+      # fills in the project entry and configuration sections.
       - name: Create the C# solution (required by the .NET exporter)
         run: |
-          # Godot checks specifically for <name>.sln. CI pins .NET 8, which
-          # already defaults to the classic format; SDK 10+ would default to
-          # .slnx, and the `dotnet sln ... .sln` line below then fails loudly
-          # (do not add --format here: .NET 8 does not recognize it).
-          dotnet new sln --name BusSimulator --output game
+          printf '%s\n' \
+            'Microsoft Visual Studio Solution File, Format Version 12.00' \
+            '# Visual Studio Version 17' \
+            'VisualStudioVersion = 17.0.31903.59' \
+            'MinimumVisualStudioVersion = 10.0.40219.1' \
+            > game/BusSimulator.sln
           dotnet sln game/BusSimulator.sln add game/BusSimulator.csproj
 
       - name: Setup Godot (.NET build) + mono export templates
