@@ -147,8 +147,12 @@ public sealed class RoadNetwork
         float r2 = radius * radius;
         float cx = 0.0f;
         float cz = 0.0f;
-        float sy = 0.0f;
-        float cy = 0.0f;
+        // The yaw resolution runs in double precision on purpose: GDScript
+        // floats are 64-bit, and the 180° boundary case (markers yawed
+        // against the reference) comes out as +PI only when sin() sees the
+        // double PI — in float32 it flips to -PI and the heading inverts.
+        double sy = 0.0;
+        double cy = 0.0;
         int n = 0;
         for (int gx = Mathf.FloorToInt((x - radius) / Cell); gx <= Mathf.FloorToInt((x + radius) / Cell); gx++)
         {
@@ -166,17 +170,24 @@ public sealed class RoadNetwork
                     cx += m.X;
                     cz += m.Y;
                     // resolve the fence's 180° ambiguity toward the reference
-                    float delta = Mathf.PosMod(m.Z - refYaw + Mathf.Pi, Mathf.Tau) - Mathf.Pi;
-                    float resolved = Mathf.Abs(delta) > Mathf.Pi / 2.0f ? m.Z + Mathf.Pi : m.Z;
-                    sy += Mathf.Sin(resolved);
-                    cy += Mathf.Cos(resolved);
+                    double yaw = m.Z;
+                    double delta = PosMod(yaw - refYaw + Math.PI, Math.Tau) - Math.PI;
+                    double resolved = Math.Abs(delta) > Math.PI / 2.0 ? yaw + Math.PI : yaw;
+                    sy += Math.Sin(resolved);
+                    cy += Math.Cos(resolved);
                     n += 1;
                 }
             }
         }
         if (n == 0)
             return null;
-        return new RoadSample { Center = new Vector2(cx / n, cz / n), Heading = Mathf.Atan2(sy, cy), N = n };
+        return new RoadSample { Center = new Vector2(cx / n, cz / n), Heading = (float)Math.Atan2(sy, cy), N = n };
+    }
+
+    /// <summary>GDScript's fposmod (a mod b, always positive), in double.</summary>
+    private static double PosMod(double a, double b)
+    {
+        return a - b * Math.Floor(a / b);
     }
 
     /// <summary>
