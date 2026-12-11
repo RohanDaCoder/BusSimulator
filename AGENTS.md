@@ -22,8 +22,7 @@ GUI is never needed and never to be opened by an agent.
 - **Git identity:** every commit is authored and committed as
   `RohanDaCoder <102975537+RohanDaCoder@users.noreply.github.com>` — set
   it repo-local (`git config user.name RohanDaCoder; git config user.email
-  102975537+RohanDaCoder@users.noreply.github.com`) on a fresh clone;
-  CI's pages.yml commits are the one exception (github-actions[bot]).
+  102975537+RohanDaCoder@users.noreply.github.com`) on a fresh clone.
 - **Releases are tag-based only** (§8): `git tag vX.Y.Z && git push
   origin vX.Y.Z` → release.yml gates, exports Windows + Linux, and
   publishes the GitHub Release. Never publish a release by hand or from
@@ -408,7 +407,7 @@ install` restores them on a fresh clone):
 
 ## 8. CI & releases (tag-based)
 
-Three workflows, one shared gate — do not duplicate steps between them.
+Two workflows, one shared gate — do not duplicate steps between them.
 Job naming is deliberate: gate.yml's job id is `test` and the callers'
 job ids are `gate`/`export`/`publish`, so the run page reads
 "gate / test", "export", "publish" — never "gate / gate" (a caller job
@@ -417,8 +416,15 @@ and the called job must not share a name).
 - **gate.yml** — the reusable `workflow_call` test gate: font build →
   `--import` → `tests/test_scene.tscn` → def-grep. It exists exactly
   once; the callers below `uses:` it, so the steps can never drift.
-- **game.yml** — trunk pushes + PRs, nothing else: calls the gate,
-  concurrency-cancels superseded runs. No exports, no releases here.
+- **game.yml** — every branch push + PRs: calls the gate,
+  concurrency-cancels superseded runs. Pushes also export the Windows
+  Desktop preset and upload the .zip as a run artifact, so every commit
+  ships a runnable Windows binary; PRs gate the merge commit and skip
+  the export (the head commit's binary already ran on its own push, so
+  a PR never double-builds). Still no releases here — releases stay
+  tag-only. The export job mirrors release.yml's export steps
+  (Windows-only subset, no bare .exe — the self-updater only exists on
+  releases); keep the two in sync.
 - **release.yml** — `push: tags: v*` ONLY: gate → export
   ("Windows Desktop" + "Linux" presets via chickensoft-games/setup-godot
   with `include-templates`) → publish via softprops/action-gh-release
@@ -436,8 +442,6 @@ and the called job must not share a name).
   stale checksum means players silently stay on their version. The
   `latest/download` shortcut only serves non-prereleases, so prerelease
   tags never self-install onto players.
-- **pages.yml** — regenerates the gh-pages landing page on tags
-  (commits as github-actions[bot]).
 
 Rules for anyone editing these files (from the github-actions skills):
 
@@ -445,8 +449,8 @@ Rules for anyone editing these files (from the github-actions skills):
   `# vX.Y.Z` trailing comment for humans and Dependabot. Tags and
   branches are mutable — never pin to them.
 - **Least privilege:** top-level `permissions: {}`; only jobs that must
-  write declare it (release.yml `publish` and pages.yml `deploy`:
-  `contents: write`). Project code (font build, import, export, test
+  write declare it (release.yml `publish`: `contents: write`). Project
+  code (font build, import, export, test
   scene) runs only in `contents: read` jobs.
 - **Never interpolate `${{ github.event.* }}` into `run:`** — untrusted
   data goes through an `env:` var, read quoted in the shell.
