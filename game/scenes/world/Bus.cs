@@ -4,7 +4,7 @@ using BusSimulator.Core;
 using BusSimulator.Autoloads;
 using BusSimulator.Content;
 
-namespace BusSimulator.Scenes.World;
+namespace BusSimulator.Scenes;
 
 /// <summary>
 /// The player bus: content-source mesh parts, content-defined wheels (or

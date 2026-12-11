@@ -3,7 +3,7 @@ using Godot;
 using BusSimulator.Core;
 using BusSimulator.Autoloads;
 
-namespace BusSimulator.Scenes.World;
+namespace BusSimulator.Scenes;
 
 /// <summary>
 /// Wireframe debug view of the collision solids (F5 / --debug-colliders).

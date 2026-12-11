@@ -6,7 +6,7 @@ using BusSimulator.Core;
 using BusSimulator.Autoloads;
 using BusSimulator.Content;
 
-namespace BusSimulator.Scenes.World;
+namespace BusSimulator.Scenes;
 
 /// <summary>
 /// The world domain: everything the player drives through, built from the

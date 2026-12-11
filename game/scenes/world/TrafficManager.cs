@@ -5,7 +5,7 @@ using BusSimulator.Core;
 using BusSimulator.Autoloads;
 using BusSimulator.Content;
 
-namespace BusSimulator.Scenes.World;
+namespace BusSimulator.Scenes;
 
 /// <summary>
 /// AI traffic: the content set's own vehicle models placed as WORLD-space
