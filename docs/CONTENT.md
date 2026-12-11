@@ -132,3 +132,12 @@ mono support, and a content picker (the sandboxed app data dir replaces
 arbitrary filesystem paths — SAF directory access maps onto the same
 `ScsContent.OpenDir`). The cache directory moves with `user://` automatically.
 Desktop-first remains the priority; Android is the next milestone.
+
+A gradle-build debug APK smoke was verified on 4.7.2 .NET (arm64-v8a only —
+.NET runtime packs for `linux-bionic-arm` are not published, so
+`armeabi-v7a` stays off in the preset): the export requires ETC2/ASTC
+texture compression (already on in `project.godot`), the installed android
+source template (`game/android/build/`, generated — the marker
+`game/android/.build_version` must match the engine version), a full JDK
+(`javac`, not a JRE), and the Android SDK. The APK carried the arm64 godot
+library and the `net9.0` `BusSimulator.dll` + `GodotSharp.dll` assemblies.

@@ -14,6 +14,9 @@
   -->
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
+    <!-- Android exports build against .NET 9 (Godot's mono runtime for
+         android targets it); see docs/CONTENT.md's Android plan -->
+    <TargetFramework Condition="'$(GodotTargetPlatform)' == 'android'">net9.0</TargetFramework>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <RootNamespace>BusSimulator</RootNamespace>
     <Nullable>enable</Nullable>

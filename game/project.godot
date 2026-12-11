@@ -43,3 +43,8 @@ environment/defaults/default_clear_color=Color(0.55, 0.72, 0.94, 1)
 [dotnet]
 
 project/assembly_name="BusSimulator"
+
+
+[rendering]
+
+textures/vram_compression/import_etc2_astc=true
