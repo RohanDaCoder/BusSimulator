@@ -1,17 +1,13 @@
 extends TestCase
 ## Camera collision: the chase/cinematic pull-in against the world's solid
-## circles + the pack ground grid (camera_rig.gd::_resolve_cam_pos) —
+## circles + the content ground samples (camera_rig.gd::_resolve_cam_pos) —
 ## cameras never sit inside geometry (AGENTS.md §3: the camera is its own
 ## root child, updated after the bus moves).
 
 func run() -> void:
 	print("=== camera collision ===")
-	var p := BspkPack.load_from_path(ProjectSettings.globalize_path("user://test_fixture.bspk"))
-	_check("cam: fixture pack available", p != null)
-	if p == null:
-		return
-	var prev_pack: Variant = Game.pack
-	Game.pack = p
+	_check("cam: fixture content loads",
+			Game.load_content_path(ProjectSettings.globalize_path("user://scs_fixture")))
 	var rig: Camera3D = (load("res://scenes/camera_rig.gd") as GDScript).new()
 	add_child(rig)
 	var bus := Node3D.new()
@@ -22,6 +18,8 @@ func run() -> void:
 	bus.global_position = Vector3(-5.0, 0.0, 5.0)
 	var spec := {"length": 10.0, "width": 2.5, "height": 3.0}
 
+	# (the fixture terrain is flat y=0 everywhere: every ground clamp lands
+	# at ground + 0.9)
 	# no solids: the first-frame snap lands exactly at the raw wanted pose
 	rig.set_collision_solids([])
 	rig.update_camera(1.0 / 60.0, bus, spec)
@@ -59,12 +57,12 @@ func run() -> void:
 	_check("cam: circle around the subject never blocks (fence corridor)",
 			rig.global_position.is_equal_approx(Vector3(-5.0, 6.65, -12.5)))
 
-	# the ground clamp: a camera below the pack terrain is lifted onto it
-	# (the fixture grid is 100 m tall at z = 25)
+	# the ground clamp: a camera below the content terrain is lifted onto it
+	# (the fixture terrain is flat y=0, so the clamp lands at ground + 0.9)
 	rig.set_collision_solids([])
-	var lifted: Vector3 = rig._resolve_cam_pos(Vector3(-5.0, 0.0, 5.0), Vector3(-5.0, 1.0, 25.0))
-	_check("cam: under-terrain camera lifted onto the ground grid",
-			absf(lifted.y - 100.9) < 0.01 and absf(lifted.x + 5.0) < 0.01 and absf(lifted.z - 25.0) < 0.01)
+	var lifted: Vector3 = rig._resolve_cam_pos(Vector3(-5.0, 0.0, 5.0), Vector3(-5.0, -4.0, 25.0))
+	_check("cam: under-terrain camera lifted onto the ground",
+			absf(lifted.y - 0.9) < 0.01 and absf(lifted.x + 5.0) < 0.01 and absf(lifted.z - 25.0) < 0.01)
 
 	# driving past the circle: the smoothed chase cam is resolved every
 	# frame and must never enter the solid
@@ -81,6 +79,5 @@ func run() -> void:
 	_check("cam: chase rides the pull-in boundary while blocked",
 			absf(rig.global_position.z + 1.1) < 0.5)
 
-	Game.pack = prev_pack
 	rig.queue_free()
 	bus.queue_free()

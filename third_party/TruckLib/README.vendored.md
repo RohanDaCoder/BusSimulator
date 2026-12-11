@@ -54,4 +54,8 @@ Upstream folders NOT vendored: `Samples/`, `TruckLibTests/`, `docfx/`.
    every following section (material paths truncated on write/read
    round-trip). The patch writes the actual attribute count.
 
+5. `TruckLib/Model/Tobj.cs` — a newly constructed Tobj now serializes with
+   the supported version (upstream left the field at 0, so files written by
+   the library itself failed to load).
+
 No other source file was modified.

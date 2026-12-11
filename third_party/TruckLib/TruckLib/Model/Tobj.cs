@@ -19,7 +19,10 @@ namespace TruckLib.Model
         // USAGE_TYPES = ("", "default", "tsnormal", "ui", "projected")
         // and probably more
 
-        private uint Version;
+        // BSN patch: newly constructed Tobj objects must serialize with the
+        // supported version (upstream left it 0, producing files only the
+        // writer could never read back)
+        private uint Version = 0x70b10a01;
         private uint SupportedVersion = 0x70b10a01;
 
         public byte Bias { get; set; }

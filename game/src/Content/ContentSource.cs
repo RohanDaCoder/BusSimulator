@@ -102,4 +102,8 @@ public interface ContentSource
 
     /// <summary>Economy/rules values from the sidecar (gameplay.json).</summary>
     Godot.Collections.Dictionary GetGameplay();
+
+    /// <summary>Board-level counters for the title screen manifest:
+    /// objects, roads, stops, fuel.</summary>
+    Godot.Collections.Dictionary GetStats();
 }

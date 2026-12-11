@@ -156,7 +156,7 @@ public static class DdsFixtureEncoder
         w.Write("DXT1".ToCharArray());     // FourCC
         w.Write(new byte[20]);             // rest of pixel format
         w.Write(0x1000u);                  // caps: texture
-        w.Write(new byte[12]);             // rest of caps
+        w.Write(new byte[16]);             // caps2-4 + dwReserved2
 
         ushort Encode565((byte R, byte G, byte B) c) =>
             (ushort)(((c.R >> 3) << 11) | ((c.G >> 2) << 5) | (c.B >> 3));
@@ -167,11 +167,12 @@ public static class DdsFixtureEncoder
         {
             w.Write(ca);
             w.Write(cb);
-            // 4 selector bytes per block: pixels are stored row-major, two
-            // bits each; columns 0,1 -> selector 0 (color A), columns 2,3 ->
-            // selector 1 (color B): 0b01_01_01_01 per row
+            // 4 selector bytes per block: pixels are row-major, two bits each
+            // starting at the LSB; columns 0,1 -> selector 0 (color A),
+            // columns 2,3 -> selector 1 (color B): bits read 01_01_00_00
+            // from the top, i.e. byte 0b0101_0000
             for (int row = 0; row < 4; row++)
-                w.Write((byte)0b01010101);
+                w.Write((byte)0b01010000);
         }
         return ms.ToArray();
     }

@@ -1,13 +1,13 @@
 extends TestCase
-## Full app boot on the fixture (CI needs no real pack for this):
-## main.tscn instantiation, world/bus/camera build, DRIVE state via
-## --auto-start, camera-vs-bus blocker filtering, live HUD readouts, and
-## three seconds of physics driving.
+## Full app boot on the synthetic SCS fixture (CI needs no real content for
+## this): main.tscn instantiation, world/bus/camera build, DRIVE state via
+## --auto-start, camera-vs-bus blocker parity, live HUD readouts, and three
+## seconds of physics driving — the headless drive smoke.
 
 func run() -> void:
-	print("=== fixture app boot ===")
-	var path := ProjectSettings.globalize_path("user://test_fixture.bspk")
-	Game.load_pack_path(path)
+	print("=== fixture app boot (drive smoke) ===")
+	var path := ProjectSettings.globalize_path("user://scs_fixture")
+	Game.load_content_path(path)
 	Game.auto_start = true
 	var main: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	await get_tree().process_frame  # root is busy during _ready — add once idle
@@ -21,14 +21,14 @@ func run() -> void:
 	_check("app: bus built", world.bus != null)
 	_check("app: camera rig exists", world.camera != null)
 	_check("app: DRIVE state (--auto-start)", Game.state == Game.State.DRIVE)
-	_check("app: stop zone present", world.stops.size() == 1)
-	# road furniture is classified out of the solids at build time — it
-	# never blocks the bus NOR the camera (the old model kept it for the
-	# bus and dropped it for the camera only, which lined every road
-	# with invisible blocking circles)
-	_check("app: road furniture never blocks the bus",
+	_check("app: stop zones present", world.stops.size() == 3)
+	_check("app: fuel station present", world.fuel_stations.size() == 1)
+	# road ribbons are classified out of the solids at build time — they
+	# never block the bus NOR the camera
+	_check("app: road ribbons never block the bus",
 			world.solids.all(func(s: Dictionary) -> bool:
-					return not RoadNetwork.is_road_marker(str(s.get("name", "")))))
+					return str(s.get("name", "")) != "road"))
+	_check("app: traffic cars placed on the road network", world.traffic.cars.size() >= 1)
 	_check("app: camera blockers equal the bus blockers (one list)",
 			world.camera.solids.size() == world.solids.size())
 	# UI (the drive HUD is part of the boot - fonts must load, the HUD

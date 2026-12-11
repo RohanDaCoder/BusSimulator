@@ -73,10 +73,12 @@ public sealed class MaterialConverter
     {
         mat.Roughness = 0.8f;
 
-        // base color texture: texture[0] is "texture_base" on every eut2.* shader
-        if (mf.Attributes.TryGetValue("texture[0]", out dynamic? tex0))
+        // base color texture: texture[0] is "texture_base" on every eut2.*
+        // shader (the SII parser folds texture[N] entries into a "texture"
+        // array attribute)
+        string? tobjPath = FirstTexturePath(mf);
+        if (tobjPath != null)
         {
-            string tobjPath = (string)tex0;
             ImageTexture? texture = LoadTexture(tobjPath);
             if (texture != null)
             {
@@ -109,6 +111,28 @@ public sealed class MaterialConverter
 
         ApplyEffect(mat, mf.Effect);
         ApplySpecular(mat, mf);
+    }
+
+    /// <summary>The first entry of the shader's texture array ("texture_base"),
+    /// wherever the parser folded it (array, list, or a bare string).</summary>
+    private static string? FirstTexturePath(MatFile mf)
+    {
+        if (!mf.Attributes.TryGetValue("texture", out dynamic? textures))
+        {
+            // a parser that kept the raw indexed key
+            if (mf.Attributes.TryGetValue("texture[0]", out dynamic? raw))
+                return raw?.ToString();
+            return null;
+        }
+        if (textures is string single)
+            return single;
+        foreach (object? item in (System.Collections.IEnumerable)textures)
+        {
+            if (item is null) continue;
+            string path = item.ToString() ?? "";
+            return path;
+        }
+        return null;
     }
 
     /// <summary>SII parsers hand tuples over as lists or raw strings; both
@@ -178,7 +202,10 @@ public sealed class MaterialConverter
         try
         {
             if (!_archives.FileExists(tobjPath))
+            {
+                Log($"texture '{tobjPath}' is missing from the mod set");
                 return null;
+            }
             var tobjBytes = _archives.ReadAllBytes(tobjPath);
             TruckLib.Model.Tobj tobj;
             using (var ms = new System.IO.MemoryStream(tobjBytes))

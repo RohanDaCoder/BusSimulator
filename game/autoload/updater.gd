@@ -29,7 +29,7 @@ extends Node
 ## (user://bs_update_delay) holds a unix timestamp until which the update
 ## board stays hidden ("Remind me later").
 ##
-## Dev/verification hooks (like --bspack=): `--update-url=<manifest url>`
+## Dev/verification hooks (like --scs=): `--update-url=<manifest url>`
 ## overrides the release URL and also lifts the editor/headless guards so
 ## the flow can be driven end-to-end against a local server;
 ## `--update-auto` installs a found update without waiting for a click.

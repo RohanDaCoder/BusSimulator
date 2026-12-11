@@ -45,7 +45,7 @@ public sealed class GameplaySidecar
     public float[] SpawnPos { get; private set; } = Array.Empty<float>();
     public float SpawnYaw { get; private set; } = float.NaN;
     public List<StopSpec> Stops { get; } = new();
-    public List<string> FuelStations { get; } = new();
+    public List<FuelSpec> FuelStations { get; } = new();
     public Dictionary<string, float> Economy { get; } = new();
     public string CurrencySymbol { get; private set; } = "";
     public float[] SkyColor { get; private set; } = Array.Empty<float>();
@@ -73,6 +73,12 @@ public sealed class GameplaySidecar
         public string Name = "Stop";
         public float[] Pos = new float[3];
         public float Radius = 9.5f;
+    }
+
+    public sealed class FuelSpec
+    {
+        public string Name = "Fuel";
+        public float[] Pos = new float[3];
     }
 
     /// <summary>Parse error text; "" when the sidecar (or a field) is absent.</summary>
@@ -129,10 +135,13 @@ public sealed class GameplaySidecar
             {
                 foreach (var station in fuel.EnumerateArray())
                 {
-                    if (station.ValueKind == JsonValueKind.String)
-                        FuelStations.Add(station.GetString() ?? "");
-                    else if (station.ValueKind == JsonValueKind.Object)
-                        FuelStations.Add(GetString(station, "name", "Fuel"));
+                    if (station.ValueKind != JsonValueKind.Object)
+                        throw new FormatException("gameplay.json: 'fuel_stations' must contain objects");
+                    FuelStations.Add(new FuelSpec
+                    {
+                        Name = GetString(station, "name", "Fuel"),
+                        Pos = GetFloats(station, "pos", 3),
+                    });
                 }
             }
 

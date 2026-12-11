@@ -168,8 +168,19 @@ public sealed partial class ScsContent : GodotObject, ContentSource
                 _stops.Add((name, pos, 9.5f));
         }
         _fuelStations.Clear();
+        // sidecar stations first, then the map's own fuel pumps (deduped by
+        // proximity — a sidecar entry on a map pump is the same station)
+        foreach (var station in _sidecar.FuelStations)
+            _fuelStations.Add(Mirror(station.Pos));
         foreach (var pump in _map.MapFuelPumps)
-            _fuelStations.Add(pump);
+        {
+            bool duplicate = false;
+            foreach (var existing in _fuelStations)
+                if ((existing - pump).LengthSquared() < 4f)
+                    duplicate = true;
+            if (!duplicate)
+                _fuelStations.Add(pump);
+        }
 
         if (_sidecar.SpawnPos.Length == 3)
         {
@@ -682,6 +693,17 @@ public sealed partial class ScsContent : GodotObject, ContentSource
 
     public AudioStream? GetHorn() => _horn;
     public AudioStream? GetEngineSound() => _engineSound;
+
+    public Godot.Collections.Dictionary GetStats()
+    {
+        return new Godot.Collections.Dictionary
+        {
+            ["objects"] = _instances.Count,
+            ["roads"] = _map.RoadSamples.Count,
+            ["stops"] = _stops.Count,
+            ["fuel"] = _fuelStations.Count,
+        };
+    }
 
     public Godot.Collections.Dictionary GetGameplay()
     {

@@ -1,6 +1,6 @@
 extends Control
 ## The content loader: a full overlay board with three ways in - a local file
-## path (with a file browser), a download URL, and the recent packs the player
+## path (with a folder browser), a download URL, and the recent content the player
 ## already loaded (persisted in settings.cfg).
 ##
 ## Closing rules (the point of this screen):
@@ -32,8 +32,8 @@ func _init() -> void:
 
 func _ready() -> void:
         _build()
-        Game.pack_changed.connect(_on_pack_loaded)
-        Game.pack_load_failed.connect(_on_load_failed)
+        Game.content_changed.connect(_on_pack_loaded)
+        Game.content_load_failed.connect(_on_load_failed)
 
 
 func _build() -> void:
@@ -44,13 +44,13 @@ func _build() -> void:
         var row1 := UiBuilder.row(vb, 8)
         path_edit = LineEdit.new()
         path_edit.name = "PathEdit"
-        path_edit.placeholder_text = "Path to a .bspk pack — Enter to load"
+        path_edit.placeholder_text = "Path to a .scs content directory — Enter to load"
         path_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
         path_edit.text_submitted.connect(func(_t: String) -> void: _load_from_path_field())
         row1.add_child(path_edit)
         browse_button = UiBuilder.button(row1, "Browse…")
         browse_button.pressed.connect(func() -> void: file_dialog.popup_centered_ratio(0.6))
-        load_button = UiBuilder.button(vb, "Load pack")
+        load_button = UiBuilder.button(vb, "Load content")
         load_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
         load_button.pressed.connect(func() -> void: _load_from_path_field())
 
@@ -61,7 +61,7 @@ func _build() -> void:
         var row2 := UiBuilder.row(vb, 8)
         url_edit = LineEdit.new()
         url_edit.name = "UrlEdit"
-        url_edit.placeholder_text = "https://…/pack.bspk — Enter to download"
+        url_edit.placeholder_text = "https://…/content.zip — Enter to download"
         url_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
         url_edit.text_submitted.connect(func(_t: String) -> void: _download_from_field())
         row2.add_child(url_edit)
@@ -70,8 +70,8 @@ func _build() -> void:
 
         UiBuilder.rule(vb)
 
-        # --- recent packs ----------------------------------------------------
-        recent_caption = UiBuilder.caption(vb, "RECENT PACKS")
+        # --- recent content directories ---------------------------------------
+        recent_caption = UiBuilder.caption(vb, "RECENT CONTENT")
         recent_box = UiBuilder.vcol(vb, 6)
         recent_box.name = "Recent"
 
@@ -89,9 +89,8 @@ func _build() -> void:
         UiBuilder.back_button(vb, func() -> void: closed.emit())
 
         file_dialog = FileDialog.new()
-        file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+        file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
         file_dialog.access = FileDialog.ACCESS_FILESYSTEM
-        file_dialog.filters = PackedStringArray(["*.bspk ; Bus Simulator resource pack"])
         file_dialog.file_selected.connect(func(path: String) -> void:
                         path_edit.text = path
                         _load_path(path))
@@ -107,11 +106,11 @@ func opened() -> void:
 
 
 # ---------------------------------------------------------------------------
-# loading (local + URL) - the auto-close lives in the pack_changed handler
+# loading (local + URL) - the auto-close lives in the content_changed handler
 # ---------------------------------------------------------------------------
 
 ## Load whatever is in the path field (the Load button, Enter in the field,
-## a recent-pack click — and the --ui=load-error visual check).
+## a recent-content click — and the --ui=load-error visual check).
 func attempt_load() -> void:
         _load_from_path_field()
 
@@ -119,14 +118,14 @@ func attempt_load() -> void:
 func _load_from_path_field() -> void:
         var path := path_edit.text.strip_edges()
         if path == "":
-                _status("Enter a .bspk path first (or use Browse…).", UiTheme.CRIMSON)
+                _status("Enter a content directory path first (or use Browse…).", UiTheme.CRIMSON)
                 return
         _load_path(path)
 
 
 func _load_path(path: String) -> void:
         _status("Loading %s …" % path.get_file(), UiTheme.AMBER)
-        Game.load_pack_path(path)
+        Game.load_content_path(path)
         # success: _on_pack_loaded closes this screen.
         # failure: _on_load_failed keeps it open with the reason.
 
@@ -134,14 +133,14 @@ func _load_path(path: String) -> void:
 func _download_from_field() -> void:
         var url := url_edit.text.strip_edges()
         if url == "":
-                _status("Enter a .bspk URL first.", UiTheme.CRIMSON)
+                _status("Enter a .zip URL first.", UiTheme.CRIMSON)
                 return
         _status("Downloading %s …" % url, UiTheme.AMBER)
         url_edit.text = ""
-        Game.download_pack(url)
+        Game.download_content(url)
 
 
-## A pack finished loading while this screen is up: close it automatically -
+## Content finished loading while this screen is up: close it automatically -
 ## the title screen takes over with the new manifest.
 func _on_pack_loaded() -> void:
         if visible:
@@ -161,13 +160,13 @@ func _status(text: String, color: Color) -> void:
 
 
 # ---------------------------------------------------------------------------
-# recent packs (persisted by Game; shown as one-click loads)
+# recent content directories (persisted by Game; shown as one-click loads)
 # ---------------------------------------------------------------------------
 
 func _refresh_recent() -> void:
         for child in recent_box.get_children():
                 child.queue_free()
-        var recents: Array = Game.recent_packs()
+        var recents: Array = Game.recent_content()
         recent_caption.visible = not recents.is_empty()
         recent_box.visible = not recents.is_empty()
         for path in recents:

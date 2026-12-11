@@ -1,6 +1,6 @@
 extends Node
 ## UI rect probe - dump the HUD tree with global rects (headless).
-## Run: godot --headless --path game res://tests/ui_rect_probe.tscn -- --bspack=PATH
+## Run: godot --headless --path game res://tests/ui_rect_probe.tscn -- --scs=DIR
 ##      godot --headless --path game res://tests/ui_rect_probe.tscn -- --labels
 ## (--labels: lay out the long-warning label configurations and dump their
 ##  min sizes - the autowrap/overrun trap probe)
@@ -13,17 +13,17 @@ const LONG_TEXT := "Cannot load this pack — map instances[0] ('Rumah_12'): " \
 
 func _ready() -> void:
 	var mode_labels := false
-	var path := Game.arg_value("--bspack=")
+	var path := Game.arg_value("--scs=")
 	if "--labels" in Game.args:
 		mode_labels = true
 	if mode_labels:
 		_label_probe()
 		return
 	if path == "":
-		print("no --bspack=")
+		print("no --scs=")
 		get_tree().quit(1)
 		return
-	Game.load_pack_path(path)
+	Game.load_content_path(path)
 	Game.auto_start = true
 	var main: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	await get_tree().process_frame

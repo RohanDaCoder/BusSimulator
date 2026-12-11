@@ -1,37 +1,42 @@
 extends Node
 ## Game service (autoload): top-level state machine, gameplay config,
-## settings persistence, audio bus control, InputMap registration, .bspk
-## pack loading (path + URL) and CLI args.
+## settings persistence, audio bus control, InputMap registration, SCS
+## content loading (directory path + URL download) and CLI args.
 ##
-## Ported from src/config.rs + src/state.rs + src/input.rs + src/flow.rs.
-## The web shell's `?url=`/upload became CLI `--bspack=`/`--url=` and the
-## in-game loader (no browser needed on desktop).
+## The engine ships no content (reVC model): every map, bus, texture and
+## sound comes from a CONTENT DIRECTORY of .scs archives the player
+## provides (BSN ETS2 1.48 mod files) plus the optional gameplay.json
+## sidecar — see docs/CONTENT.md. The loaded set is a ContentSource (the
+## C# layer, ScsContent); the builders consume the interface, never the
+## format.
 ##
 ## Multiplayer note (see Net autoload + AGENTS.md): this autoload holds
-## SERVICES only (config, state id, pack, settings). Per-run gameplay state
-## lives on the World node, so a future host-authoritative session can own it.
+## SERVICES only (config, state id, content, settings). Per-run gameplay
+## state lives on the World node, so a future host-authoritative session
+## can own it.
 
 enum State { BOOT, MENU, DRIVE, RELOAD }
 
 const STATE_NAMES: PackedStringArray = ["boot", "menu", "drive", "reload"]
+const ScsContent := preload("res://src/Content/ScsContent.cs")
 
 signal state_changed(from: int, to: int)
 signal toast(text: String)
-signal pack_changed()
-signal pack_load_failed(reason: String)
+signal content_changed()
+signal content_load_failed(reason: String)
 
 var state: int = State.BOOT
-## The loaded pack, or null (the engine ships no content - reVC model).
-var pack = null  # BspkPack or null
-## Gameplay tunables. Defaults are fallbacks; the pack's gameplay.json
-## overrides them at load time (src/config.rs parity).
+## The loaded content source, or null (the engine ships no content).
+var content = null  # ContentSource (ScsContent) or null
+## Gameplay tunables. Defaults are fallbacks; the sidecar's economy section
+## overrides them at load time.
 var cfg: Dictionary = {}
 var args: PackedStringArray = []
 var auto_start := false
 var url_pending := ""
-## A load failure that happened before the UI existed (a --bspack= that
-## fails at boot). main.gd replays it when the UI comes up: a short toast
-## plus the full reason on the title screen's warning line.
+## A load failure that happened before the UI existed (a --scs= that fails
+## at boot). main.gd replays it when the UI comes up: a short toast plus the
+## full reason on the title screen's warning line.
 var boot_error := ""
 var boot_error_file := ""
 
@@ -47,7 +52,6 @@ func _init() -> void:
                 "board_batch": 6,
                 "start_money": 50000,
                 "fuel_refill_cost": 2000,
-                "spbu_refill_cost": 2000,   # legacy alias, packs may still write it
                 "currency_symbol": "",
                 "traffic_count": 12,
                 "traffic_speed_kmh": 40.0,
@@ -61,18 +65,18 @@ func _ready() -> void:
                 Debug.overlay_visible = true
                 Debug.dlog("[debug] verbose logging ON (--debug)")
         auto_start = "--auto-start" in args
-        var bspack_arg := arg_value("--bspack=")
+        var scs_arg := arg_value("--scs=")
         url_pending = arg_value("--url=")
         if url_pending != "":
-                download_pack(url_pending)
-        elif bspack_arg != "":
-                load_pack_path(bspack_arg)
+                download_content(url_pending)
+        elif scs_arg != "":
+                load_content_path(scs_arg)
         else:
-                # desktop replacement for the hosted auto-load sample: the last
-                # successfully loaded pack loads again by itself
-                var last := str(settings_get("game", "last_pack", ""))
-                if last != "" and FileAccess.file_exists(last):
-                        load_pack_path(last)
+                # the last successfully loaded content directory loads again
+                # by itself
+                var last := str(settings_get("game", "last_content", ""))
+                if last != "" and DirAccess.dir_exists_absolute(last):
+                        load_content_path(last)
         apply_audio_settings()
         apply_display_settings()
         set_state(State.MENU)
@@ -88,7 +92,7 @@ func set_state(s: int) -> void:
 
 
 func can_drive() -> bool:
-        return pack != null and pack.can_drive()
+        return content != null and content.CanDrive()
 
 
 ## Engine version, from project.godot (application/config/version). Keep it
@@ -96,106 +100,127 @@ func can_drive() -> bool:
 func version() -> String:
         return str(ProjectSettings.get_setting("application/config/version", "0.0.0"))
 
-
 # ---------------------------------------------------------------------------
-# money - plain English formatting; the currency symbol is PACK content
-# (gameplay.json "currency_symbol", e.g. "Rp" for an Indonesian pack)
+# money - plain English formatting; the currency symbol is CONTENT
+# (the sidecar's economy "currency_symbol")
 # ---------------------------------------------------------------------------
 
 ## 10000 -> "10,000"; with a symbol set, "Rp 10,000". The loop lives in
-## Fmt.thousands (the one copy); the currency symbol is PACK content.
+## Fmt.thousands (the one copy); the currency symbol is content.
 func fmt_money(v: int) -> String:
         return Fmt.money(v, str(cfg.get("currency_symbol", "")))
 
-
 # ---------------------------------------------------------------------------
-# pack loading (local path + URL download)
+# content loading (local directory + URL download)
 # ---------------------------------------------------------------------------
 
-## Load a .bspk from a local path. Returns true on success. A malformed
-## pack never crashes: the reader rejects it with a player-readable reason
-## (BspkPack.last_load_error) and the load screen stays open for another.
-func load_pack_path(path: String) -> bool:
-        Debug.dlog("[pack] loading %s" % path)
-        var p := BspkPack.load_from_path(path)
-        if p == null:
-                var reason := BspkPack.last_load_error
+## Load a content directory of .scs archives. Returns true on success. A
+## malformed set never crashes: the loader rejects it with a
+## player-readable reason (ScsContent.LastError) and the load screen stays
+## open for another.
+func load_content_path(path: String) -> bool:
+        Debug.dlog("[content] loading %s" % path)
+        var source = ScsContent.new()
+        if not source.OpenDir(path):
+                var reason := str(source.LastError())
                 if reason == "":
                         reason = "unknown error"
-                Debug.dlog("[pack] failed to load '%s': %s" % [path, reason])
+                Debug.dlog("[content] failed to load '%s': %s" % [path, reason])
                 boot_error = reason
                 boot_error_file = path.get_file()
-                pack_load_failed.emit("Cannot load this pack — %s. Try another .bspk." % reason)
-                toast.emit("Failed to load pack: %s" % path.get_file())
+                content_load_failed.emit("Cannot load this content — %s. Try another directory." % reason)
+                toast.emit("Failed to load content: %s" % path.get_file())
                 return false
         boot_error = ""
         boot_error_file = ""
-        _apply_pack(p)
-        Debug.dlog("[pack] loaded '%s' (bus: %s)" % [p.manifest.get("name", "?"), p.bus_name()])
+        _apply_content(source)
+        Debug.dlog("[content] loaded '%s' (map: %s, bus: %s)" % [
+                        path.get_file(), source.MapName(), source.BusName()])
         return true
 
 
-## Download a .bspk from a URL (desktop: no CORS restrictions).
-func download_pack(url: String) -> void:
-        Debug.dlog("[pack] downloading %s" % url)
+## Download a .zip that contains .scs archives (desktop: no CORS
+## restrictions), unpack it into a content directory and load it.
+func download_content(url: String) -> void:
+        Debug.dlog("[content] downloading %s" % url)
         _http = HTTPRequest.new()
         add_child(_http)
         _http.request_completed.connect(_on_download_done)
         var err := _http.request(url)
         if err != OK:
                 var reason := "Cannot start the download: %s" % error_string(err)
-                pack_load_failed.emit(reason)
+                content_load_failed.emit(reason)
                 toast.emit(reason)
 
 
 func _on_download_done(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
         if result != HTTPRequest.RESULT_SUCCESS or code < 200 or code >= 300:
                 var reason := "Download failed (result %d, code %d)" % [result, code]
-                pack_load_failed.emit(reason)
+                content_load_failed.emit(reason)
                 toast.emit(reason)
                 return
-        var path := "user://downloaded_%d.bspk" % (Time.get_ticks_msec() % 1000000)
-        var f := FileAccess.open(path, FileAccess.WRITE)
+        var dir := "user://downloaded_content_%d" % (Time.get_ticks_msec() % 1000000)
+        if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir)) != OK \
+                        or not _unpack_scs_zip(body, dir):
+                content_load_failed.emit("The download is not a .zip of .scs archives")
+                toast.emit("The download is not a .zip of .scs archives")
+                return
+        load_content_path(ProjectSettings.globalize_path(dir))
+
+
+## Unpack a zip's .scs files (top level or one folder deep) into dir.
+func _unpack_scs_zip(body: PackedByteArray, dir: String) -> bool:
+        var tmp := ProjectSettings.globalize_path("%s/_pack.zip" % dir)
+        var f := FileAccess.open(tmp, FileAccess.WRITE)
         if f == null:
-                var reason := "Cannot save the downloaded pack"
-                pack_load_failed.emit(reason)
-                toast.emit(reason)
-                return
+                return false
         f.store_buffer(body)
         f.close()
-        load_pack_path(ProjectSettings.globalize_path(path))
+        var reader := ZIPReader.new()
+        if reader.open(tmp) != OK:
+                return false
+        var writer := DirAccess.open(dir)
+        var unpacked := 0
+        for path in reader.get_files():
+                if not path.to_lower().ends_with(".scs"):
+                        continue
+                var target := "%s/%s" % [dir, path.get_file()]
+                var wf := FileAccess.open(target, FileAccess.WRITE)
+                if wf == null:
+                        continue
+                wf.store_buffer(reader.read_file(path))
+                wf.close()
+                unpacked += 1
+        writer.remove("_pack.zip")
+        return unpacked > 0
 
 
-func _apply_pack(p) -> void:
-        pack = p
-        var g: Dictionary = p.gameplay
+func _apply_content(source) -> void:
+        content = source
+        var g: Dictionary = source.GetGameplay()
         if not g.is_empty():
                 for key: String in ["fare", "crash_cost", "start_money", "board_batch",
-                                "fuel_refill_cost", "spbu_refill_cost", "currency_symbol"]:
+                                "fuel_refill_cost", "currency_symbol"]:
                         if g.has(key):
                                 cfg[key] = g[key]
-                # legacy packs write only spbu_refill_cost - mirror it into the
-                # canonical key so every reader can use fuel_refill_cost
-                if g.has("spbu_refill_cost") and not g.has("fuel_refill_cost"):
-                        cfg["fuel_refill_cost"] = cfg["spbu_refill_cost"]
-                Debug.dlog("[config] gameplay from pack: fare %d, crash %d, start %d, batch %d, fuel %d" % [
+                Debug.dlog("[config] gameplay from sidecar: fare %d, crash %d, start %d, batch %d, fuel %d" % [
                                 cfg["fare"], cfg["crash_cost"], cfg["start_money"],
                                 cfg["board_batch"], cfg["fuel_refill_cost"]])
-        _settings_set("game", "last_pack", p.source_path)
-        _remember_recent(p.source_path)
-        pack_changed.emit()
-
+        _settings_set("game", "last_content", source.SourcePath())
+        _remember_recent(source.SourcePath())
+        content_changed.emit()
 
 # ---------------------------------------------------------------------------
-# recent packs (the Load Content screen lists them for one-click loading)
+# recent content directories (the Load Content screen lists them for
+# one-click loading)
 # ---------------------------------------------------------------------------
 
-## The most recent successfully loaded pack paths, newest first, capped at 5.
-## Only files that still exist are listed.
-func recent_packs() -> Array:
+## The most recent successfully loaded content directories, newest first,
+## capped at 5. Only directories that still exist are listed.
+func recent_content() -> Array:
         var out: Array = []
-        for path in settings_get("game", "recent_packs", []):
-                if FileAccess.file_exists(str(path)):
+        for path in settings_get("game", "recent_content", []):
+                if DirAccess.dir_exists_absolute(str(path)):
                         out.append(str(path))
         return out
 
@@ -204,12 +229,11 @@ func _remember_recent(path: String) -> void:
         if path == "":
                 return
         var recents: Array = []
-        for p in settings_get("game", "recent_packs", []):
+        for p in settings_get("game", "recent_content", []):
                 if str(p) != path:
                         recents.append(str(p))
         recents.push_front(path)
-        _settings_set("game", "recent_packs", recents.slice(0, 5))
-
+        _settings_set("game", "recent_content", recents.slice(0, 5))
 
 # ---------------------------------------------------------------------------
 # settings (user://settings.cfg) + the audio/display services they drive
@@ -231,7 +255,6 @@ func _settings_set(section: String, key: String, value) -> void:
         cf.load("user://settings.cfg")
         cf.set_value(section, key, value)
         cf.save("user://settings.cfg")
-
 
 # --- audio (master bus; the M key and the settings screen agree here) ------
 
@@ -262,7 +285,6 @@ func toggle_mute() -> void:
 func apply_audio_settings() -> void:
         AudioServer.set_bus_volume_db(0, linear_to_db(volume()))
         AudioServer.set_bus_mute(0, is_muted())
-
 
 # --- display (window mode; safe no-ops under the headless display server) ---
 
@@ -300,7 +322,6 @@ func arg_value(prefix: String) -> String:
                 if a.begins_with(prefix):
                         return a.substr(prefix.length())
         return ""
-
 
 # ---------------------------------------------------------------------------
 # InputMap - registered in code (not project.godot) so the definitions and

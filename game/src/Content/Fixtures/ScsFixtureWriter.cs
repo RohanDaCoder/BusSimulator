@@ -69,6 +69,17 @@ public sealed partial class ScsFixtureWriter : GodotObject
         return arc.ReadAllBytes(entryPath);
     }
 
+    /// <summary>Parses a .mat and reports its attribute keys/values (test helper).</summary>
+    public Godot.Collections.Dictionary ParseMat(string text)
+    {
+        var outDict = new Godot.Collections.Dictionary();
+        var mat = TruckLib.Sii.MatFile.Load(text);
+        outDict["effect"] = mat.Effect;
+        foreach (var kv in mat.Attributes)
+            outDict[kv.Key] = kv.Value?.ToString() ?? "<null>";
+        return outDict;
+    }
+
     /// <summary>Parses a SII string and reports its units (test helper).</summary>
     public Godot.Collections.Array ParseSii(string text)
     {
@@ -195,8 +206,9 @@ public sealed partial class ScsFixtureWriter : GodotObject
         w.Write(0u);          // variant offset
         w.Write(0u);          // material offset
         w.Write(0u);          // piece offset
-        long variantDefOffset = ms.Position;
-        w.Write((uint)variantDefOffset);
+        // the variant_def_offset field is the 10th u32 — the locator records
+        // start right AFTER it (40), not at the field's own position
+        w.Write(40u);
 
         w.Write(1);           // locator type: box
         w.Write(64);          // data size (pmc_locator_box_t)
@@ -232,14 +244,19 @@ public sealed partial class ScsFixtureWriter : GodotObject
                 "/automat/ff/ff0000000000000f.mat", 0.9f, 0.5f, 0.3f),
                 "/vehicle/truck/fixture_bus/spion");
 
-            // ---- a building and a tree for the map
+            // ---- buildings, a tree and a big station for the map
             SaveModel(writer, tempDir, BoxModel("building",
                 "/model/fixture/materials/wall.mat", 10f, 8f, 10f),
                 "/model/fixture/building",
                 BuildPmc(10f, 8f, 10f));
             SaveModel(writer, tempDir, BoxModel("tree",
                 "/model/fixture/materials/leaf.mat", 2f, 5f, 2f),
-                "/model/fixture/tree");
+                "/model/fixture/tree",
+                BuildPmc(2f, 5f, 2f));
+            SaveModel(writer, tempDir, BoxModel("station",
+                "/model/fixture/materials/wall.mat", 20f, 10f, 20f),
+                "/model/fixture/station",
+                BuildPmc(20f, 10f, 20f));
 
             // ---- the AI traffic car
             SaveModel(writer, tempDir, BoxModel("car",
@@ -284,6 +301,7 @@ public sealed partial class ScsFixtureWriter : GodotObject
                 "SiiNunit\n{\n" +
                 "model_data : .fixture.building\n{\n\tmodel: \"/model/fixture/building.pmd\"\n}\n" +
                 "model_data : .fixture.tree\n{\n\tmodel: \"/model/fixture/tree.pmd\"\n}\n" +
+                "model_data : .fixture.station\n{\n\tmodel: \"/model/fixture/station.pmd\"\n}\n" +
                 "}\n"));
 
             // ---- the vehicle def chain
@@ -412,6 +430,9 @@ public sealed partial class ScsFixtureWriter : GodotObject
             Model.Add(map, new SVector3(-30, 0, -60), 0f, "building", "default", "default");
             Model.Add(map, new SVector3(10, 0, 60), 0f, "tree", "default", "default");
             Model.Add(map, new SVector3(60, 0, -20), 0f, "tree", "default", "default");
+            // a big station 10 m off the road: its 14 m footprint circle
+            // reaches the road corridor and must never block the bus
+            Model.Add(map, new SVector3(10, 0, 60), 0f, "station", "default", "default");
 
             // terrain along one road (flat — the height grid samples 0)
             Terrain.Add(map, new SVector3(0, 0, 0), new SVector3(0, 0, 150),

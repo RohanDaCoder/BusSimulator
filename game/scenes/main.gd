@@ -1,6 +1,6 @@
 extends Node
 ## Root: owns the UI overlay and the World node, routes global keys,
-## swaps the world when a pack is (re)loaded. Port of src/flow.rs +
+## swaps the world when the content is (re)loaded. Port of src/flow.rs +
 ## src/input.rs. Menu/pause navigation lives in the UI (scenes/ui/),
 ## driving keys are read inside the bus.
 
@@ -16,15 +16,15 @@ func _ready() -> void:
         ui.name = "UI"
         add_child(ui)
         Game.toast.connect(ui.show_toast)
-        # a pack that failed to load at boot (--bspack=) fired its toast before
+        # content that failed to load at boot (--scs=) fired its toast before
         # the UI existed — replay it now: a short toast plus the full reason
         # on the title screen's warning line
         if Game.boot_error != "":
-                ui.show_toast("Failed to load pack: %s" % Game.boot_error_file)
+                ui.show_toast("Failed to load content: %s" % Game.boot_error_file)
                 ui.title_screen.show_warning(Game.boot_error)
                 Game.boot_error = ""
                 Game.boot_error_file = ""
-        Game.pack_changed.connect(_rebuild_world)
+        Game.content_changed.connect(_rebuild_world)
         Game.state_changed.connect(func(_from: int, to: int) -> void:
                 if to == Game.State.MENU and world != null:
                         world.set_menu_camera())
@@ -39,7 +39,7 @@ func _ready() -> void:
                 # demo drive (screenshots/trailers): auto-throttle, keep the chase cam
                 world.bus.test_input = {"fwd": true}
         # --at=X,Z[,YAW]: start the bus somewhere else (visual checks / trailers
-        # — the pack spawn is a depot parking bay, facing its wall)
+        # — the content spawn is a depot parking bay, facing its wall)
         var at := Game.arg_value("--at=")
         if at != "" and world != null and world.bus != null:
                 var parts := at.split(",")
@@ -58,10 +58,10 @@ func _ready() -> void:
                                 ui.open_load()
                         "load-error":
                                 # the load screen with a failed attempt in the
-                                # status line: re-try the --bspack= that failed
+                                # status line: re-try the --scs= that failed
                                 # at boot (its reason lands in the status label)
                                 ui.open_load()
-                                var bad := Game.arg_value("--bspack=")
+                                var bad := Game.arg_value("--scs=")
                                 if bad != "":
                                         ui.load_screen.path_edit.text = bad
                                         ui.load_screen.attempt_load()
@@ -83,14 +83,14 @@ func _ready() -> void:
                 _take_shot(shot_path)
 
 
-## (Re)build the 3D world from the loaded pack. Without a pack nothing is
+## (Re)build the 3D world from the loaded content. Without content nothing is
 ## built (the engine ships no content).
 func _rebuild_world() -> void:
         if world != null:
                 world.queue_free()
                 world = null
-        if Game.pack == null or not Game.pack.has_scene():
-                Debug.dlog("[flow] no pack scene - no world built (engine ships no content)")
+        if Game.content == null or not Game.content.HasScene():
+                Debug.dlog("[flow] no content scene - no world built (engine ships no content)")
                 ui.set_world(null)
                 return
         world = WorldScript.new()
@@ -159,7 +159,7 @@ func _demo_update_info() -> Dictionary:
 # ---------------------------------------------------------------------------
 
 func _take_shot(path: String) -> void:
-        # let the pack load, the world build and a few frames render
+        # let the content load, the world build and a few frames render
         for i in 90:
                 await get_tree().process_frame
         var img := get_viewport().get_texture().get_image()
