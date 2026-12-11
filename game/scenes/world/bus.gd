@@ -88,12 +88,22 @@ func setup(content, cfg: Dictionary) -> void:
                 mi.transform = part.get("transform", Transform3D.IDENTITY)
                 add_child(mi)
                 built += 1
-        if built == 0:
-                # the required bus model(s) are not in the installed content
-                # set — ScsContent already logged the actionable error; drive
-                # the placeholder body so the run stays playable
+        var body_like := false
+        for part_v in parts:
+                var part: Dictionary = part_v
+                var mesh: ArrayMesh = content.GetMesh(str(part.get("mesh", "")))
+                if mesh != null:
+                        var aabb: AABB = mesh.get_aabb()
+                        if maxf(aabb.size.x, aabb.size.z) >= 4.0:
+                                body_like = true
+        if not body_like:
+                # No resolved model spans a bus-like footprint (the installed
+                # archives may only carry accessories — mirrors, lights —
+                # like the partially-available BSN truck set): drive the
+                # placeholder body so the run stays playable, with the real
+                # accessory models riding at their own transforms
                 _build_fallback_body()
-                Debug.dlog("[bus] fallback body built (content bus models missing)")
+                Debug.dlog("[bus] fallback body built (no body-sized model in the installed content)")
 
         _build_wheels(content)
         Debug.dlog("[bus] bus '%s' built: %d parts in %d ms" % [
