@@ -17,6 +17,8 @@ namespace BusSimulator.Tests;
 ///   - a missing file raises a readable, actionable error
 ///   - a map of the wrong format version is rejected with its version named
 ///   - a malformed gameplay.json sidecar is rejected
+///   - the same directory reopens while a previous set is still open
+///   - closing the archives releases the set (a clean reopen follows)
 /// </summary>
 public sealed partial class TestScsLoader : TestCase
 {
@@ -64,6 +66,18 @@ public sealed partial class TestScsLoader : TestCase
         ArrayMesh? mesh = content.GetMesh("/vehicle/truck/fixture_bus/body");
         Check("loader: model from the HashFS archive converts",
             mesh != null && mesh.GetSurfaceCount() > 0);
+
+        // ---- reopen while a previous set is still open + clean close: the
+        // Windows sharing-violation regression (HashFS archives used to open
+        // ReadWrite, so retrying the same directory failed with "the file is
+        // being used by another process" even though nobody else reads it)
+        ScsContent reopened = new();
+        Check("loader: same directory reopens while the old set is open",
+            reopened.OpenDir(ProjectSettings.GlobalizePath(Fixture)));
+        reopened.CloseArchives();
+        content.CloseArchives();
+        Check("loader: a closed set reopens the same directory cleanly",
+            content.OpenDir(ProjectSettings.GlobalizePath(Fixture)));
 
         // ---- duplicate hash: the file exists, the LAST entry wins
         ScsFixtureWriter writer2 = new();

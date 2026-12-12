@@ -91,10 +91,13 @@ public sealed partial class Game : Node
         else
         {
             // the last successfully loaded content directory loads again by
-            // itself
+            // itself; a fresh install with nothing remembered falls back to
+            // the default content folder (the standard ETS2 mod location)
             string last = SettingsGet("game", "last_content", "").AsString();
             if (last != "" && DirAccess.DirExistsAbsolute(last))
                 LoadContentPath(last);
+            else if (DirAccess.DirExistsAbsolute(DefaultContentDir))
+                LoadContentPath(DefaultContentDir);
         }
         ApplyAudioSettings();
         ApplyDisplaySettings();
@@ -143,6 +146,14 @@ public sealed partial class Game : Node
     // ---------------------------------------------------------------------------
     // content loading (local directory + URL download)
     // ---------------------------------------------------------------------------
+
+    /// <summary>
+    /// The default content folder — the standard ETS2 mod location, where the
+    /// player's installed mods already live. It auto-loads at boot when no
+    /// --scs= was passed and nothing was previously loaded, and it prefills
+    /// the load screen's path field.
+    /// </summary>
+    public const string DefaultContentDir = "C:/Users/User/Documents/Euro Truck Simulator 2/mod";
 
     /// <summary>
     /// Load a content directory of .scs archives. Returns true on success. A
@@ -245,6 +256,11 @@ public sealed partial class Game : Node
 
     private void ApplyContent(ContentSource source)
     {
+        // release the replaced set's .scs handles: without this the streams
+        // stay open until the GC finalizers run, keeping the files locked
+        // against a reload of the same directory
+        if (Content is ScsContent old)
+            old.CloseArchives();
         Content = source;
         Godot.Collections.Dictionary g = source.GetGameplay();
         if (g.Count != 0)
