@@ -120,7 +120,7 @@ the region never rebuilds nodes.
   patches). Because the C# content layer links TruckLib, **binary
   distributions of this game must comply with GPL-2.0**: ship the
   corresponding source (this repository + the vendored TruckLib tree) with
-  every binary release. The GDScript game code in this repository is
+  every binary release. The whole game layer in this repository is
   therefore distributed under GPL-2.0 as well for release builds.
 - **BSN assets are NOT licensed to this project.** They stay wherever the
   player put them; nothing here commits, vendors or redistributes them.

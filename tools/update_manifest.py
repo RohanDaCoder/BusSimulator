@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write bs_update.json, the self-updater's manifest (release.yml export job).
 
-The in-game updater (game/autoload/updater.gd) refuses to talk to the GitHub
+The in-game updater (game/autoload/Updater.cs) refuses to talk to the GitHub
 API - api.github.com is rate-limited and blocked on some networks. Instead
 every release ships this static manifest as a release asset, and the game
 fetches a plain HTTPS URL that always resolves to the newest non-prerelease:
@@ -12,7 +12,8 @@ fetches a plain HTTPS URL that always resolves to the newest non-prerelease:
 `latest` shortcut only serves stable releases; download those by hand.)
 
 The manifest names the bare single-file executables (the export presets
-embed their .pck, so one binary IS the whole game), their SHA-256 and size,
+embed the .pck and the .NET publish output, so one binary IS the whole
+game), their SHA-256 and size,
 the release-notes URL and how many hours "Remind me later" snoozes the
 update board.
 
@@ -29,7 +30,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-# platform key (updater.gd picks by OS feature) -> bare export file name
+# platform key (Updater picks by OS feature) -> bare export file name
 ASSETS = {
     "windows": "BusSimulator-Windows-x86_64.exe",
     "linux": "BusSimulator-Linux-x86_64",

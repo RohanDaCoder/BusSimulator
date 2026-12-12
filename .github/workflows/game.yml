@@ -66,6 +66,22 @@ jobs:
       - name: Build the C# content layer (zero warnings, warnings as errors)
         run: dotnet build game/BusSimulator.csproj
 
+      # Same requirement as release.yml: Godot checks File.Exists() for
+      # game/BusSimulator.sln and refuses to publish the C# assembly
+      # otherwise. Do NOT use `dotnet new sln`: when the runner shares one
+      # dotnet root between SDKs, the newest template pack wins and emits
+      # .slnx, which Godot cannot see. The classic header is enough;
+      # `dotnet sln add` fills in the project and configuration sections.
+      - name: Create the C# solution (required by the .NET exporter)
+        run: |
+          printf '%s\n' \
+            'Microsoft Visual Studio Solution File, Format Version 12.00' \
+            '# Visual Studio Version 17' \
+            'VisualStudioVersion = 17.0.31903.59' \
+            'MinimumVisualStudioVersion = 10.0.40219.1' \
+            > game/BusSimulator.sln
+          dotnet sln game/BusSimulator.sln add game/BusSimulator.csproj
+
       - name: Setup Godot (.NET build) + mono export templates
         uses: chickensoft-games/setup-godot@ac93246ea68518a384c1c280a496e5989341f2f6 # v2.4.3
         with:
@@ -85,6 +101,12 @@ jobs:
           ls -la game/builds
           # fail loudly instead of uploading a half-built artifact
           test -f game/builds/BusSimulator-Windows-x86_64.zip
+          # The .zip must hold one executable with the .NET payload embedded
+          # (see tools/check_export.py). A bare exe without it crashes with
+          # 0xC0000005 on the first C# script.
+          rm -rf /tmp/win-export
+          unzip -q game/builds/BusSimulator-Windows-x86_64.zip -d /tmp/win-export
+          python3 tools/check_export.py /tmp/win-export/BusSimulator-Windows-x86_64.exe
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -1,13 +1,14 @@
 <Project Sdk="Godot.NET.Sdk/4.7.2">
 
   <!--
-    BusSimulator — the C# content layer.
+    BusSimulator — the C# game project (Godot 4.7.2 .NET, net8.0).
 
-    Godot 4.7.2 .NET, net8.0. The GDScript game code (autoloads, scenes,
-    tests) is unchanged in spirit; this project adds the SCS content layer:
-    the ContentSource interface and its ScsContent implementation (ZIP +
+    Everything lives in this one assembly: the SCS content layer
+    (the ContentSource interface and its ScsContent implementation: ZIP +
     HashFS archives, the TruckLib-backed PMD/PMG/TOBJ/DDS/map converters and
-    the user:// cache), which the GDScript world/bus/traffic builders consume.
+    the user:// cache) AND the game layer (autoloads, scenes, UI, tests),
+    which was ported from GDScript to strongly typed C# — see the
+    refactor/port-csharp branch.
 
     TruckLib is vendored under third_party/ (GPL-2.0) — see
     third_party/TruckLib/README.vendored.md and docs/CONTENT.md.
