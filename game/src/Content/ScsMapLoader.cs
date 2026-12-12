@@ -131,14 +131,22 @@ public sealed class ScsMapLoader
             string mbdDiskPath = ExtractMapToCache(mbd);
             var map = TruckLib.ScsMap.Map.Open(mbdDiskPath);
             MapName = map.Name;
+            // sectors dropped by TruckLib (unsupported item types, corrupt
+            // sector files) are load holes the player must be told about —
+            // the alternative was the whole map failing to load
+            foreach (string dropped in map.DroppedSectors)
+                Log($"sector dropped, map has a hole there: {dropped}");
             ConvertMap(map);
             GameLog.Info($"[scs/map] map '{MapName}' (v{DetectedMapVersion}): " +
                 $"{Instances.Count} instances, {RoadSamples.Count} road samples, " +
-                $"{MapStops.Count} map stops, {MapFuelPumps.Count} fuel pumps");
+                $"{MapStops.Count} map stops, {MapFuelPumps.Count} fuel pumps" +
+                (map.DroppedSectors.Count > 0
+                    ? $", {map.DroppedSectors.Count} sectors dropped" : ""));
             return true;
         }
         catch (Exception ex) when (ex is FileNotFoundException or NotSupportedException
-            or FormatException or InvalidDataException or IOException)
+            or FormatException or InvalidDataException or IOException
+            or NotImplementedException or KeyNotFoundException)
         {
             LastError = $"the map could not be read: {ex.Message}";
             return false;
@@ -289,9 +297,11 @@ public sealed class ScsMapLoader
                         break;
                 }
             }
-            catch (Exception ex) when (ex is FileNotFoundException or NotSupportedException
-                or FormatException or InvalidDataException)
+            catch (Exception ex)
             {
+                // anything an item throws (a missing model def, a dangling
+                // node reference in a dropped sector) skips that item — one
+                // bad item must never lose the map
                 skipped++;
                 Log($"item {item.ItemType} skipped: {ex.Message}");
             }

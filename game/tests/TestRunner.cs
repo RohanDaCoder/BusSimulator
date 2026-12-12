@@ -36,6 +36,7 @@ public sealed partial class TestRunner : Node
             new TestParseAll(),
             new TestRoadNetwork(),
             new TestScsLoader(),
+            new TestScsMapResilience(),
             new TestScsConverters(),
             new TestCameraCollision(),
             new TestCollisionModel(),

@@ -23,7 +23,7 @@ namespace TruckLib.ScsMap
         /// <summary>
         /// The map's sectors.
         /// </summary>
-        public Dictionary<ValueTuple<int, int>, Sector> Sectors { get; set; } 
+        public Dictionary<ValueTuple<int, int>, Sector> Sectors { get; set; }
             = new Dictionary<ValueTuple<int, int>, Sector>();
 
         /// <summary>
@@ -36,6 +36,14 @@ namespace TruckLib.ScsMap
         // the same node.
         public Dictionary<ulong, INode> Nodes { get; set; }
             = new Dictionary<ulong, INode>();
+
+        /// <summary>
+        /// Sectors dropped during load because they contain an item type this
+        /// build has no serializer for (or another unreadable structure) —
+        /// BSN patch: one entry per dropped sector, so callers can report the
+        /// holes instead of losing the whole map load.
+        /// </summary>
+        public List<string> DroppedSectors { get; } = new List<string>();
 
         /// <summary>
         /// Scale of the game outside cities.
@@ -421,7 +429,22 @@ namespace TruckLib.ScsMap
             foreach (var sectorKvp in sectorList)
             {
                 Trace.WriteLine($"Reading sector {sectorKvp.Value}");
-                sectorKvp.Value.Read();
+                try
+                {
+                    sectorKvp.Value.Read();
+                }
+                catch (Exception ex) when (ex is NotImplementedException or KeyNotFoundException
+                    or FormatException or InvalidDataException or IOException)
+                {
+                    // BSN patch: real BSN mod content carries item types this
+                    // snapshot has no serializer for (e.g. 0xA3000001). A
+                    // sector's items have no length prefix, so the file cannot
+                    // be resynced — drop the whole sector and keep the rest
+                    // of the map loadable instead of aborting it.
+                    Sectors.Remove(sectorKvp.Key);
+                    DroppedSectors.Add($"{sectorKvp.Value}: {ex.Message}");
+                    Trace.WriteLine($"Dropped sector {sectorKvp.Value}: {ex.Message}");
+                }
             }
 
             bool SectorShouldBeLoaded(string baseFile) =>

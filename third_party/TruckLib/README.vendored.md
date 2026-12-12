@@ -66,4 +66,15 @@ Upstream folders NOT vendored: `Samples/`, `TruckLibTests/`, `docfx/`.
    Windows with a sharing violation ("being used by another process",
    even though nobody else was using the file). Marked `// BSN patch:`.
 
+7. `TruckLib/ScsMap/Map.cs` (ReadSectors) — a sector whose items include a
+   type this snapshot has no serializer for (real BSN mod content carries
+   e.g. item type 0xA3000001) no longer aborts the whole `Map.Open` with
+   `NotImplementedException`: that one sector is dropped (recorded in the
+   new `Map.DroppedSectors` list for the game to report) and the rest of
+   the map loads. Map items have no length prefix, so the reader cannot
+   resync mid-file — the sector is the smallest safe drop unit. Dangling
+   UID (`KeyNotFoundException`), corrupt (`FormatException`/
+   `InvalidDataException`) and truncated (`IOException`) sectors get the
+   same treatment. Marked `// BSN patch:`.
+
 No other source file was modified.
