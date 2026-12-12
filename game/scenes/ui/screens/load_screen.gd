@@ -97,11 +97,15 @@ func _build() -> void:
         add_child(file_dialog)
 
 
-## The screen became visible: refresh the recent list, clear the status, put
-## focus in the path field (typing a location is the next action).
+## The screen became visible: refresh the recent list, clear the status,
+## prefill the path with the last loaded directory (the ETS2 mod folder by
+## default), and put focus in the path field (Enter loads it straight away).
 func opened() -> void:
         _refresh_recent()
         _status("", UiTheme.STEEL_D)
+        if path_edit.text.strip_edges() == "":
+                var last := str(Game.settings_get("game", "last_content", ""))
+                path_edit.text = last if last != "" else Game.DEFAULT_CONTENT_DIR
         path_edit.grab_focus()
 
 

@@ -16,8 +16,12 @@ my-content/
 
 Point **Load Content…** at the directory (or launch with
 `--scs=/path/to/my-content`). The last loaded directory is remembered and
-reloads on the next launch; `--url=` downloads a `.zip` of `.scs` archives
-and unpacks it into a content directory.
+reloads on the next launch; a fresh install with no remembered directory
+falls back to the default content folder — the standard ETS2 mod location
+`C:\Users\User\Documents\Euro Truck Simulator 2\mod` — auto-loaded at boot
+when present and prefilled in the load screen's path field. `--url=`
+downloads a `.zip` of `.scs` archives and unpacks it into a content
+directory.
 
 ## Where to get content (BSN)
 

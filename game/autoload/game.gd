@@ -19,6 +19,11 @@ enum State { BOOT, MENU, DRIVE, RELOAD }
 
 const STATE_NAMES: PackedStringArray = ["boot", "menu", "drive", "reload"]
 const ScsContent := preload("res://src/Content/ScsContent.cs")
+## The default content folder — the standard ETS2 mod location, where the
+## player's installed mods already live. It auto-loads at boot when no
+## --scs= was passed and nothing was previously loaded, and it prefills the
+## load screen's path field.
+const DEFAULT_CONTENT_DIR := "C:/Users/User/Documents/Euro Truck Simulator 2/mod"
 
 signal state_changed(from: int, to: int)
 signal toast(text: String)
@@ -77,6 +82,8 @@ func _ready() -> void:
                 var last := str(settings_get("game", "last_content", ""))
                 if last != "" and DirAccess.dir_exists_absolute(last):
                         load_content_path(last)
+                elif DirAccess.dir_exists_absolute(DEFAULT_CONTENT_DIR):
+                        load_content_path(DEFAULT_CONTENT_DIR)
         apply_audio_settings()
         apply_display_settings()
         set_state(State.MENU)
