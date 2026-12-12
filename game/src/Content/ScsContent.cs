@@ -82,8 +82,7 @@ public sealed partial class ScsContent : GodotObject, ContentSource
                     "needs the mod's .scs files (map, models, definitions, assets)");
             }
             _sourcePath = dir;
-            _archives.Dispose();
-            _archives = new ScsArchiveSet();
+            CloseArchives();
             _archives.AddDirectory(dir);
 
             _cache = new ScsCache(_archives.ModHash());
@@ -126,10 +125,24 @@ public sealed partial class ScsContent : GodotObject, ContentSource
         }
     }
 
+    /// <summary>Releases the open .scs archive handles — the loader calls
+    /// this when a new set takes over, and a rejected load calls it so a
+    /// retry of the same directory is not blocked by its own half-open
+    /// set. Without it the streams stay open until the GC finalizers run,
+    /// which reads on Windows as "the file is being used by another
+    /// process" even though nobody else touches the files.</summary>
+    public void CloseArchives()
+    {
+        _archives.Dispose();
+        _archives = new ScsArchiveSet();
+    }
+
     private bool Reject(string reason)
     {
         _lastError = reason;
         GD.PushError($"[scs] rejected — {reason}");
+        // a rejected set must not keep its .scs handles open
+        CloseArchives();
         return false;
     }
 

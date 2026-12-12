@@ -196,6 +196,8 @@ func _unpack_scs_zip(body: PackedByteArray, dir: String) -> bool:
 
 
 func _apply_content(source) -> void:
+        if content != null:
+                content.CloseArchives() # release the replaced set's .scs handles
         content = source
         var g: Dictionary = source.GetGameplay()
         if not g.is_empty():

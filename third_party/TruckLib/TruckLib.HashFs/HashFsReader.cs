@@ -46,7 +46,14 @@ namespace TruckLib.HashFs
             var hfr = new HashFsReader
             {
                 Path = path,
-                reader = new BinaryReader(new FileStream(path, FileMode.Open))
+                // BSN patch: read-only + shared. The plain FileStream(path,
+                // FileMode.Open) ctor requests ReadWrite access, so any second
+                // open of the same archive (a reload while the previous set is
+                // still open, ETS2 itself, an antivirus scan) failed on Windows
+                // with a sharing violation ("being used by another process").
+                // The reader never writes.
+                reader = new BinaryReader(
+                    new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             };
             hfr.ParseHeader();
             hfr.CacheEntryHeaders(forceEntryHeadersAtEnd);

@@ -9,6 +9,8 @@ extends TestCase
 ##   - a missing file raises a readable, actionable error
 ##   - a map of the wrong format version is rejected with its version named
 ##   - a malformed gameplay.json sidecar is rejected
+##   - the same directory reopens while a previous set is still open
+##   - closing the archives releases the set (a clean reopen follows)
 
 const ScsContent := preload("res://src/Content/ScsContent.cs")
 const FixtureWriter := preload("res://src/Content/Fixtures/ScsFixtureWriter.cs")
@@ -52,6 +54,18 @@ func run() -> void:
         _check("loader: bus resolves from the HashFS archive", content.HasBus())
         var mesh: ArrayMesh = content.GetMesh("/vehicle/truck/fixture_bus/body")
         _check("loader: model from the HashFS archive converts", mesh != null and mesh.get_surface_count() > 0)
+
+        # ---- reopen while a previous set is still open + clean close: the
+        # Windows sharing-violation regression (HashFS archives used to open
+        # ReadWrite, so retrying the same directory failed with "the file is
+        # being used by another process" even though nobody else reads it)
+        var reopened = ScsContent.new()
+        _check("loader: same directory reopens while the old set is open",
+                        reopened.OpenDir(ProjectSettings.globalize_path(FIXTURE)))
+        reopened.CloseArchives()
+        content.CloseArchives()
+        _check("loader: a closed set reopens the same directory cleanly",
+                        content.OpenDir(ProjectSettings.globalize_path(FIXTURE)))
 
         # ---- duplicate hash: the file exists, the LAST entry wins
         var writer = FixtureWriter.new()

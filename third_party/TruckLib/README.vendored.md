@@ -58,4 +58,12 @@ Upstream folders NOT vendored: `Samples/`, `TruckLibTests/`, `docfx/`.
    the supported version (upstream left the field at 0, so files written by
    the library itself failed to load).
 
+6. `TruckLib.HashFs/HashFsReader.cs` (Open) — the archive stream is opened
+   `FileAccess.Read` + `FileShare.Read` instead of the plain
+   `FileStream(path, FileMode.Open)` constructor, which requests ReadWrite
+   access: any second open of the same archive (a reload while the previous
+   set is still open, ETS2 itself, an antivirus scan) then failed on
+   Windows with a sharing violation ("being used by another process",
+   even though nobody else was using the file). Marked `// BSN patch:`.
+
 No other source file was modified.
