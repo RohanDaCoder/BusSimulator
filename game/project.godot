@@ -12,6 +12,12 @@ run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus", "C#")
 config/icon="res://icon.svg"
 
+[debug]
+
+; the engine-side log (user://logs/godot.*): engine errors and C# callback
+; stack traces, copied next to the game log (core/GameLog.cs) on a crash
+file_logging/enable_file_logging=true
+
 [autoload]
 
 Debug="*res://autoload/Debug.cs"

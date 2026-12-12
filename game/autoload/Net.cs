@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Godot;
+using BusSimulator.Core;
 
 namespace BusSimulator.Autoloads;
 
@@ -31,11 +32,11 @@ public sealed partial class Net : Node
     public override void _Ready()
     {
         string[] args = OS.GetCmdlineUserArgs();
-        Multiplayer.PeerConnected += (long id) => GD.Print("net: peer_connected ", id);
-        Multiplayer.PeerDisconnected += (long id) => GD.Print("net: peer_disconnected ", id);
-        Multiplayer.ConnectedToServer += () => GD.Print("net: connected_to_server");
-        Multiplayer.ConnectionFailed += () => GD.Print("net: connection_failed");
-        Multiplayer.ServerDisconnected += () => GD.Print("net: server_disconnected");
+        Multiplayer.PeerConnected += (long id) => GameLog.Info($"net: peer_connected {id}");
+        Multiplayer.PeerDisconnected += (long id) => GameLog.Info($"net: peer_disconnected {id}");
+        Multiplayer.ConnectedToServer += () => GameLog.Info("net: connected_to_server");
+        Multiplayer.ConnectionFailed += () => GameLog.Info("net: connection_failed");
+        Multiplayer.ServerDisconnected += () => GameLog.Info("net: server_disconnected");
         if (args.Contains("--host"))
             Host();
         else if (args.Contains("--join"))
@@ -51,13 +52,13 @@ public sealed partial class Net : Node
         Error err = peer.CreateServer(DefaultPort, MaxPlayers);
         if (err != Error.Ok)
         {
-            GD.PushError($"net: cannot host on port {DefaultPort}: {err}");
+            GameLog.Error($"net: cannot host on port {DefaultPort}: {err}");
             EmitSignal(SignalName.SessionFailed, err.ToString());
             return false;
         }
         Multiplayer.MultiplayerPeer = peer;
         Active = true;
-        GD.Print("net: hosting on port ", DefaultPort);
+        GameLog.Info($"net: hosting on port {DefaultPort}");
         EmitSignal(SignalName.SessionStarted, "host");
         return true;
     }
@@ -68,13 +69,13 @@ public sealed partial class Net : Node
         Error err = peer.CreateClient(address, DefaultPort);
         if (err != Error.Ok)
         {
-            GD.PushError($"net: cannot join {address}: {err}");
+            GameLog.Error($"net: cannot join {address}: {err}");
             EmitSignal(SignalName.SessionFailed, err.ToString());
             return false;
         }
         Multiplayer.MultiplayerPeer = peer;
         Active = true;
-        GD.Print("net: joining ", address, ":", DefaultPort);
+        GameLog.Info($"net: joining {address}:{DefaultPort}");
         EmitSignal(SignalName.SessionStarted, "client");
         return true;
     }
@@ -83,6 +84,6 @@ public sealed partial class Net : Node
     {
         Multiplayer.MultiplayerPeer = new OfflineMultiplayerPeer();
         Active = false;
-        GD.Print("net: left session");
+        GameLog.Info("net: left session");
     }
 }

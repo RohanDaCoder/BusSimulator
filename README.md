@@ -75,6 +75,12 @@ Offline, rate-limited or behind a proxy? The game just plays the current version
 | `--debug` | verbose `dlog` logging (F4 toggles at runtime) |
 | `--host` / `--join ADDR` | multiplayer skeleton smoke test (see [Multiplayer](#multiplayer-planned)) |
 
+The game logs to `user://logs/` on every run (`buslog-<stamp>.txt`, always
+verbose in the file, plus Godot's engine log) and Windows release builds open
+a cmd window tailing the live log at boot; on a crash the log folder is
+copied to `user://logs/crashes/<stamp>` with a `report.txt` and an error
+message. See `game/core/GameLog.cs` and `game/core/CrashHandler.cs`.
+
 ## Development (CLI only — no editor needed)
 
 ```sh

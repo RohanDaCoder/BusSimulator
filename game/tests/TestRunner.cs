@@ -40,6 +40,7 @@ public sealed partial class TestRunner : Node
             new TestCameraCollision(),
             new TestCollisionModel(),
             new TestUpdater(),
+            new TestLogger(),
         };
         if (Game.Instance.ArgValue("--scs=") != "")
         {

@@ -71,10 +71,17 @@ public sealed partial class Game : Node
     public override void _EnterTree()
     {
         Instance = this;
+        // fatal-exception hook: the earliest point a game service exists
+        CrashHandler.Install();
     }
 
     public override void _Ready()
     {
+        GameLog.Verbose = Args.Contains("--debug");
+        GameLog.Info($"[boot] Bus Simulator {Version()} on {OS.GetName()}");
+        // release builds open a cmd window tailing the live log (verbose);
+        // headless and editor runs skip it inside
+        GameLog.AttachLiveConsole();
         if (Args.Contains("--debug"))
         {
             Debug.Instance.Enabled = true;

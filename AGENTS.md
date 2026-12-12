@@ -286,7 +286,8 @@ keep it that way (they apply to every new file, game or test alike):
   a copy of the whole project (the old 777-line single runner file was
   exactly that; tests are now one suite per file, see below).
 - **No clutter.** No dead code, no commented-out blocks, no leftover
-  debug prints (`Debug.dlog` is the one logging path), no "temporary"
+  debug prints (`GameLog` is the one logging path — `Debug.dlog` feeds it for
+  the F4 ring buffer), no "temporary"
   duplicates parked for later. If it is not used, delete it — git keeps
   the history.
 - **Typed everywhere.** Parameters, returns, members and `const`s are

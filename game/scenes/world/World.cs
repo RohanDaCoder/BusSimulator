@@ -61,7 +61,7 @@ public sealed partial class World : Node3D
         Content = Game.Instance.Content;
         if (Content == null || !Content.HasScene())
         {
-            GD.PushError("[scene] World.Build() called without a drivable content scene");
+            GameLog.Error("[scene] World.Build() called without a drivable content scene");
             return;
         }
         ulong t0 = Time.GetTicksMsec();

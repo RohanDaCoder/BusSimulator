@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using Godot;
 using TruckLib.ScsMap;
+using BusSimulator.Core;
 
 namespace BusSimulator.Content;
 
@@ -89,7 +90,7 @@ public sealed class ScsMapLoader
     private void Log(string message)
     {
         _problems.Add(message);
-        GD.Print($"[scs/map] {message}");
+        GameLog.Info($"[scs/map] {message}");
     }
 
     // ------------------------------------------------------------------- load
@@ -131,7 +132,7 @@ public sealed class ScsMapLoader
             var map = TruckLib.ScsMap.Map.Open(mbdDiskPath);
             MapName = map.Name;
             ConvertMap(map);
-            GD.Print($"[scs/map] map '{MapName}' (v{DetectedMapVersion}): " +
+            GameLog.Info($"[scs/map] map '{MapName}' (v{DetectedMapVersion}): " +
                 $"{Instances.Count} instances, {RoadSamples.Count} road samples, " +
                 $"{MapStops.Count} map stops, {MapFuelPumps.Count} fuel pumps");
             return true;
@@ -314,7 +315,7 @@ public sealed class ScsMapLoader
                 WalkModelSii(arc, root[1..], units);
             }
         }
-        GD.Print($"[scs/map] {units.Count} model units resolved from /model definitions");
+        GameLog.Info($"[scs/map] {units.Count} model units resolved from /model definitions");
         return units;
     }
 

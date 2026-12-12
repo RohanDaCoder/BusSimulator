@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Godot;
+using BusSimulator.Core;
 
 namespace BusSimulator.Content;
 
@@ -26,7 +27,7 @@ public sealed class ScsCache
         }
         catch (Exception ex)
         {
-            GD.PushError($"[scs/cache] cannot create cache directory '{_root}': {ex.Message}");
+            GameLog.Error($"[scs/cache] cannot create cache directory '{_root}': {ex.Message}");
             _root = "";
         }
     }
@@ -74,7 +75,7 @@ public sealed class ScsCache
         }
         catch (Exception ex)
         {
-            GD.Print($"[scs/cache] could not cache mesh '{key}': {ex.Message}");
+            GameLog.Warn($"[scs/cache] could not cache mesh '{key}': {ex.Message}");
         }
     }
 
@@ -109,7 +110,7 @@ public sealed class ScsCache
         }
         catch (Exception ex)
         {
-            GD.Print($"[scs/cache] could not cache texture '{key}': {ex.Message}");
+            GameLog.Warn($"[scs/cache] could not cache texture '{key}': {ex.Message}");
         }
     }
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using Godot;
 using TruckLib.Model;
+using BusSimulator.Core;
 
 namespace BusSimulator.Content;
 
@@ -37,7 +38,7 @@ public sealed class ModelConverter
     private void Log(string message)
     {
         _problems.Add(message);
-        GD.Print($"[scs/model] {message}");
+        GameLog.Info($"[scs/model] {message}");
     }
 
     /// <summary>

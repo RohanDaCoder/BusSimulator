@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Godot;
+using BusSimulator.Core;
 
 namespace BusSimulator.Content;
 
@@ -96,7 +97,7 @@ public sealed partial class ScsContent : GodotObject, ContentSource
             bool mapOk = _map.Load(_sidecar.MapName);
             if (!mapOk)
             {
-                GD.PushError($"[scs] {_map.LastError}");
+                GameLog.Error($"[scs] {_map.LastError}");
                 _lastError = _map.LastError;
                 // a missing/unreadable map is not a hard reject: the world
                 // builder checks HasScene() and the UI shows the reason
@@ -113,7 +114,7 @@ public sealed partial class ScsContent : GodotObject, ContentSource
             ResolveTraffic();
             ResolveBus();
             ResolveAudio();
-            GD.Print($"[scs] content set '{dir}': {_archives.Archives.Count} archives, " +
+            GameLog.Info($"[scs] content set '{dir}': {_archives.Archives.Count} archives, " +
                 $"{_instances.Count} instances, bus: {(HasBus() ? _busName : "none")}, " +
                 $"map: {(HasScene() ? _map.MapName : "none")}");
             return true;
@@ -140,7 +141,7 @@ public sealed partial class ScsContent : GodotObject, ContentSource
     private bool Reject(string reason)
     {
         _lastError = reason;
-        GD.PushError($"[scs] rejected — {reason}");
+        GameLog.Error($"[scs] rejected - {reason}");
         // a rejected set must not keep its .scs handles open
         CloseArchives();
         return false;
@@ -163,7 +164,7 @@ public sealed partial class ScsContent : GodotObject, ContentSource
             list.Add((x, y, z));
         }
         if (_map.HeightSamples.Count > 0)
-            GD.Print($"[scs] ground grid: {_map.HeightSamples.Count} samples " +
+            GameLog.Info($"[scs] ground grid: {_map.HeightSamples.Count} samples " +
                 $"across {_heightGrid.Count} cells ({_heightCell} m)");
     }
 
@@ -238,7 +239,7 @@ public sealed partial class ScsContent : GodotObject, ContentSource
                     TryAddTrafficVehicle($"def/vehicle/ai/{entry}");
             }
         }
-        GD.Print($"[scs] {_trafficVehicles.Count} traffic vehicle models resolved");
+        GameLog.Info($"[scs] {_trafficVehicles.Count} traffic vehicle models resolved");
     }
 
     private void TryAddTrafficVehicle(string defPath)
@@ -283,7 +284,7 @@ public sealed partial class ScsContent : GodotObject, ContentSource
         if (spec.DefName.Length > 0)
         {
             var defModels = ResolveVehicleDef(spec.DefName);
-            GD.Print($"[scs] vehicle def '{spec.DefName}': {defModels.models.Count} models, " +
+            GameLog.Info($"[scs] vehicle def '{spec.DefName}': {defModels.models.Count} models, " +
                 $"{defModels.wheels.Count} wheels from the def chain");
             models.InsertRange(0, defModels.models);
             if (defModels.wheels.Count > 0)
@@ -317,7 +318,7 @@ public sealed partial class ScsContent : GodotObject, ContentSource
             var wanted = models.Count > 0
                 ? string.Join(", ", models)
                 : $"def/vehicle/truck/{spec.DefName}";
-            GD.PushError(
+            GameLog.Error(
                 $"[scs] the player bus could not be loaded — none of its models ({wanted}) " +
                 "are in the loaded archives. Install the complete mod set (the ASSETS " +
                 "archives that contain vehicle/truck/...) and try again. The engine will " +
@@ -401,7 +402,7 @@ public sealed partial class ScsContent : GodotObject, ContentSource
         }
         catch (Exception ex) when (ex is FormatException or FileNotFoundException)
         {
-            GD.Print($"[scs] vehicle def '{path}' unreadable: {ex.Message}");
+            GameLog.Warn($"[scs] vehicle def '{path}' unreadable: {ex.Message}");
         }
     }
 

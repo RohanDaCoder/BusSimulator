@@ -240,7 +240,7 @@ public sealed partial class Main : Node
             string camMode = cam != null ? (cam as CameraRig)?.ModeName() ?? "?" : "?";
             Debug.Instance.Dlog($"[shot] bus at {World.Bus.GlobalPosition} (kmh {World.Bus.Kmh():F1}, yaw {World.Bus.Yaw:F2}) - camera at {camPos}, mode {camMode}");
         }
-        GD.Print("[shot] saved ", path);
+        GameLog.Info($"[shot] saved {path}");
         GetTree().Quit();
     }
 }

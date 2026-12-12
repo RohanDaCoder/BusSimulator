@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using BusSimulator.Core;
 
 namespace BusSimulator.Autoloads;
 
@@ -50,6 +51,10 @@ public sealed partial class Debug : Node
 
     public void Dlog(string msg)
     {
+        // the file log (and the live log window) always carry verbose
+        // lines; the ring buffer and the Godot console stay gated on
+        // --debug as before
+        GameLog.Debug(msg);
         if (!Enabled)
             return;
         _lines.Add(new LogLine { T = Elapsed(), Msg = msg });

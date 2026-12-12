@@ -1,4 +1,5 @@
 using Godot;
+using BusSimulator.Core;
 
 namespace BusSimulator.UI;
 
@@ -74,7 +75,7 @@ public static class UiTheme
     {
         FontFile? f = GD.Load<FontFile>(path);
         if (f == null)
-            GD.PushWarning("[ui] font missing: " + path);
+            GameLog.Warn("[ui] font missing: " + path);
         return f;
     }
 
