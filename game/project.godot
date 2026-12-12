@@ -14,10 +14,10 @@ config/icon="res://icon.svg"
 
 [autoload]
 
-Debug="*res://autoload/debug.gd"
-Game="*res://autoload/game.gd"
-Net="*res://autoload/net.gd"
-Updater="*res://autoload/updater.gd"
+Debug="*res://autoload/Debug.cs"
+Game="*res://autoload/Game.cs"
+Net="*res://autoload/Net.cs"
+Updater="*res://autoload/Updater.cs"
 
 [display]
 

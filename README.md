@@ -16,7 +16,7 @@ A clean-room bus-simulator engine (Godot 4.7 .NET, desktop-first). It ships no c
 
 ## What is this?
 
-Bus Simulator is a clean-room bus-simulator **engine** built on Godot 4.7.2 (.NET) — GDScript gameplay, a C# content layer, desktop-first Linux + Windows. The model is [reVC](https://github.com/mrxenginner/reVC) (the open GTA:VC engine): **this repository is only an engine — it ships no bus, no map, no sound and no gameplay values.** Everything comes from a content directory of `.scs` archives the player provides (ETS2 1.47–1.48, map format 898) plus an optional `gameplay.json` sidecar; the BSN Bangladesh mod is the reference content set. The engine is English-first and content-agnostic — any world, any bus, any currency; the content decides.
+Bus Simulator is a clean-room bus-simulator **engine** built on Godot 4.7.2 (.NET) — a C# game layer (ported from GDScript), desktop-first Linux + Windows. The model is [reVC](https://github.com/mrxenginner/reVC) (the open GTA:VC engine): **this repository is only an engine — it ships no bus, no map, no sound and no gameplay values.** Everything comes from a content directory of `.scs` archives the player provides (ETS2 1.47–1.48, map format 898) plus an optional `gameplay.json` sidecar; the BSN Bangladesh mod is the reference content set. The engine is English-first and content-agnostic — any world, any bus, any currency; the content decides.
 
 ```mermaid
 graph LR

@@ -1,6 +1,9 @@
 # AGENTS.md — rules for AI coding agents working on this repo
 
-The game is **Godot 4.7.2 (stable), GDScript, desktop-first** (Linux +
+The game is **Godot 4.7.2 (stable), C# (.NET 8), desktop-first** (Linux +
+Windows). The game layer was ported from GDScript to strongly typed C#
+(refactor/port-csharp); the CLI workflow, checks and architecture are
+unchanged.
 Windows). The previous Bevy/wasm web engine was removed — see "The web
 decision" below. Everything below is enforceable from the CLI; the editor
 GUI is never needed and never to be opened by an agent.
@@ -139,13 +142,13 @@ with it).
 
 The bugs these rules fixed once already — they stay fixed:
 
-- **Traffic lives in WORLD space.** `traffic_manager.gd` sits at the world
+- **Traffic lives in WORLD space.** `TrafficManager.cs` sits at the world
   origin; car positions are world positions. Never parent cars to the
   camera or the bus (that was the "traffic glued to camera" bug).
 - **The camera is its own root child**, never a bus child (it would
   inherit every bump and fight the chase smoothing). Updated after the
   bus moves, once per frame: Drive → Traffic → Collisions → Stops →
-  Camera → audio/stats (`world.gd::_physics_process` — keep the order).
+  Camera → audio/stats (`World._PhysicsProcess` — keep the order).
 - **Run state lives on the bus node** (`speed, steer, yaw, fuel, money,
   passengers, dwell…` — BusState parity). Services (config, state
   machine, pack) live on autoloads. This split is deliberate: the bus is
@@ -175,35 +178,36 @@ The bugs these rules fixed once already — they stay fixed:
   crashed the bus into rooftop colliders "in thin air"). Road-marker
   furniture circles and big footprints reaching the road corridor never
   enter the list at build time (the camera reads the same list).
-  `collision_debug_view.gd` (F5 / `--debug-colliders`) draws the list as
+  `CollisionDebugView.cs` (F5 / `--debug-colliders`) draws the list as
   wireframes — the game's own visible-collision-shapes view (Godot's
   `--debug-collisions` shows nothing here: there are no physics bodies).
   The circles come from the placed models' `.pmc` collision proxies.
-- **GDScript Dictionaries cannot be null.** `sample()/respawn()` return
-  `{}`; callers test `is_empty()`.
+- **Sample()/Respawn() return null when empty** (the old GDScript rule
+  "Dictionaries cannot be null, callers test is_empty()" became a plain
+  nullable return in the C# port); callers null-check.
 
 ## 3b. UI (the "destination board" design system, separated screens)
 
-The UI is a screen flow, not one panel: `game/scenes/ui/ui.gd` is the
+The UI is a screen flow, not one panel: `game/scenes/ui/Ui.cs` is the
 coordinator (a CanvasLayer) and every screen is its own script under
 `game/scenes/ui/screens/` — title, load, settings, pause, drive HUD. One
-design system: tokens and rules live in `ui_theme.gd`'s header comment.
+design system: tokens and rules live in `UiTheme.cs`'s header comment.
 
-- **The coordinator owns the flow.** `ui.gd` decides what is visible
+- **The coordinator owns the flow.** `Ui.cs` decides what is visible
   (`_refresh_visibility` is the single source of truth), routes Esc
   (settings → load → pause → open-pause), pauses the world
   (`SceneTree.paused`) and runs ALWAYS; the drive HUD gates its own
   updates on pause. Screens NEVER reach into each other — they emit
-  signals; only ui.gd connects them.
+  signals; only Ui.cs connects them.
 - **The load screen auto-closes on success** (a `pack_changed` while it is
   visible emits `closed`) and stays open with the error on failure
   (`Game.pack_load_failed`). This behavior is test-verified — keep it.
-- **One Theme, built in code** (`ui_theme.gd::get_theme()`), assigned to
+- **One Theme, built in code** (`UiTheme.GetTheme()`), assigned to
   the UI root Control; children inherit. New look = a type variation in
   the theme file (declared through `_label_variation` — one line per
   variation, nothing to drift), NOT per-node `add_theme_*_override`
   sprawl. Screens override layout only: anchors, alignment, focus.
-- **Widgets come from `ui_builder.gd`, the ONE construction vocabulary**
+- **Widgets come from `UiBuilder.cs`, the ONE construction vocabulary**
   (`label` / `field_label` / `value_label` / `caption` / `button` /
   `menu_button` / `back_button` / `vcol` / `row` / `spacer` / `rule` /
   `set_text` / the `board()` overlay skeleton). Every builder adds the
@@ -276,10 +280,10 @@ keep it that way (they apply to every new file, game or test alike):
 
 - **One purpose per file, and the name says it.** A file must be
   understandable from its name alone: `scs_content` (C#) loads the
-  archives, `title_screen.gd` is the title screen. If a second, unrelated responsibility shows up, split the file;
+  archives, `TitleScreen.cs` is the title screen. If a second, unrelated responsibility shows up, split the file;
   if no honest name fits the contents, the contents are wrong. No
   "misc"/"utils"/"common" dumping grounds — and no growing one file into
-  a copy of the whole project (the old 777-line single test_runner.gd was
+  a copy of the whole project (the old 777-line single runner file was
   exactly that; tests are now one suite per file, see below).
 - **No clutter.** No dead code, no commented-out blocks, no leftover
   debug prints (`Debug.dlog` is the one logging path), no "temporary"
@@ -294,9 +298,9 @@ keep it that way (they apply to every new file, game or test alike):
   concept: autoloads are services only, `core/` is pure statics,
   `scenes/` is one script per node or screen, `tools/` is build-time
   Python. Never reach across layers — use the owning API (UI screens
-  emit signals; only ui.gd connects them, §3b).
+  emit signals; only Ui.cs connects them, §3b).
 - **DRY.** One copy of every repeated piece: the look lives once in
-  `ui_theme.gd`, widget construction once in `ui_builder.gd`, the test
+  `UiTheme.cs`, widget construction once in `UiBuilder.cs`, the test
   fixture writers once in `tests/helpers/`. Writing a second copy of
   anything is the signal to extract and share it, not to fork it.
 - **OOP.** Behavior lives on the class that owns the data (the bus node
@@ -307,8 +311,8 @@ keep it that way (they apply to every new file, game or test alike):
   type-switch at the call site; prefer composition (child nodes) over
   reach-ins.
 - **Tests live in `game/tests/`, one suite per file.** A new test area
-  is a NEW `test_<subject>.gd` extending `TestCase` (override `run()`),
-  registered in `test_runner.gd`'s order — never appended to another
+  is a NEW `Test<Subject>.cs` extending `TestCase` (override `RunAsync()`),
+  registered in `TestRunner.cs`'s order — never appended to another
   suite. Shared fixture builders go in `tests/helpers/` as pure-static
   scripts, preloaded by path (no global `class_name`s for test code —
   `TestCase` is the one exception, suites extend it). The runner itself
@@ -331,7 +335,7 @@ keep it that way (they apply to every new file, game or test alike):
   offsets when you can.
 - **PackedArrays are copy-on-write.** `(dict[key] as
   PackedInt32Array).append(i)` mutates a copy and the append is lost.
-  Read → append → write back (`road_network.gd::from_markers`).
+  Read → append → write back (`RoadNetwork.FromMarkers`).
 - **Strict typing:** the project errors on untyped inference. Type
   `var x := dict.get(...)` chains carefully; JSON gives Variant — guard
   `typeof(...) == TYPE_DICTIONARY` before assigning to a typed

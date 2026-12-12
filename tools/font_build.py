@@ -3,7 +3,7 @@
 
 The repo ships no binaries: the Saira fonts (Google Fonts, OFL) are
 downloaded from pinned google/fonts sources and transformed once into the
-exact cuts the UI theme loads (game/scenes/ui/ui_theme.gd):
+exact cuts the UI theme loads (game/scenes/ui/UiTheme.cs):
 
   Saira-Regular / -Medium / -SemiBold   instanced from the variable font
                                         (wght 400/500/600, wdth 100) with
