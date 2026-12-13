@@ -1,4 +1,4 @@
-name: game
+name: CI
 
 # CI for every branch push and every PR: the shared test gate (see gate.yml)
 # plus, on pushes only, a Windows Desktop export so every commit ships a
@@ -26,21 +26,21 @@ env:
   GODOT_VERSION: "4.7.2"
 
 jobs:
-  gate:
-    # calls gate.yml's "test" job — renders as "gate / test" on the run page
+  verify:
+    # calls gate.yml's "test" job — renders as "verify / test" on the run page
     uses: ./.github/workflows/gate.yml
     permissions:
       contents: read
 
-  export-windows:
+  build:
     # "every commit ships a Windows binary": the Windows Desktop preset's
     # .zip, uploaded as a run artifact. Pushes only — pull_request gates the
     # merge commit; the head commit's binary already exists from its push.
     #
-    # Mirrors release.yml's export job (Windows-only subset, no bare .exe —
+    # Mirrors release.yml's build job (Windows-only subset, no bare .exe —
     # the self-updater manifest only exists on releases). Keep the shared
     # steps in sync with it.
-    needs: gate
+    needs: verify
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:

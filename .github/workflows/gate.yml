@@ -1,4 +1,4 @@
-name: gate
+name: tests
 
 # The reusable test gate, shared by game.yml (pushes + PRs) and release.yml
 # (tags). Kept as a workflow_call so the two callers can never drift apart:

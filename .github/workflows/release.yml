@@ -1,4 +1,4 @@
-name: release
+name: Release
 
 # Tag-based release system: push a tag `v*` → full gate → export → GitHub
 # Release. `git tag v0.6.0 && git push origin v0.6.0` is the entire release
@@ -12,9 +12,10 @@ name: release
 # self-install onto players.
 #
 # Job split is a trust boundary, not ceremony:
-#   - test    runs the project's own scripts (font build, Godot import,
-#             test scene) → contents: read only, token never persists.
-#   - export  runs the exporters and the manifest writer (project code
+#   - verify  calls gate.yml's test job (project scripts: font build,
+#             Godot import, test scene) → contents: read only; token
+#             never persists.
+#   - build   runs the exporters and the manifest writer (project code
 #             again) → contents: read only; its only write is the artifact.
 #   - publish is the ONLY job with contents: write, and it runs nothing but
 #             the pinned download-artifact + action-gh-release actions.
@@ -34,14 +35,14 @@ env:
   GODOT_VERSION: "4.7.2"
 
 jobs:
-  gate:
-    # renders as "gate / test" (gate.yml's job), then "export", "publish"
+  verify:
+    # renders as "verify / test" (gate.yml's job), then "build", "publish"
     uses: ./.github/workflows/gate.yml
     permissions:
       contents: read
 
-  export:
-    needs: gate
+  build:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -153,7 +154,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: export
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -501,9 +501,9 @@ install` restores them on a fresh clone):
 
 Two workflows, one shared gate — do not duplicate steps between them.
 Job naming is deliberate: gate.yml's job id is `test` and the callers'
-job ids are `gate`/`export`/`publish`, so the run page reads
-"gate / test", "export", "publish" — never "gate / gate" (a caller job
-and the called job must not share a name).
+job ids are `verify`/`build`/`publish`, so the run page reads
+"verify / test", "build", "publish" — never a duplicated name (a caller
+job and the called job must not share a name).
 
 - **gate.yml** — the reusable `workflow_call` test gate: font build →
   `--import` → `tests/test_scene.tscn` → def-grep. It exists exactly
