@@ -78,6 +78,11 @@ public sealed partial class TestScsLoader : TestCase
         content.CloseArchives();
         Check("loader: a closed set reopens the same directory cleanly",
             content.OpenDir(ProjectSettings.GlobalizePath(Fixture)));
+        // release the reopened set before the remap fixture below rewrites
+        // MAP.scs/ASSETS.scs IN PLACE: a reader's handle (FileShare.Read)
+        // makes Windows refuse that write ("being used by another process")
+        // even when the reader is this same process
+        content.CloseArchives();
 
         // ---- duplicate hash: the file exists, the LAST entry wins
         ScsFixtureWriter writer2 = new();
@@ -104,6 +109,7 @@ public sealed partial class TestScsLoader : TestCase
         Check("loader: missing model reports the fallback bus", missing.HasBus());
         Check("loader: missing model yields no mesh",
             missing.GetMesh("/vehicle/truck/fixture_bus/NOT_PRESENT") == null);
+        missing.CloseArchives();
 
         // ---- real-form wheel defs in the def chain: the game's own
         // vehicle_wheel_accessory units (an integer AXLE offset) and a
@@ -136,6 +142,7 @@ public sealed partial class TestScsLoader : TestCase
                 && wheel.Get("steered", false).AsBool();
         }
         Check("loader: float3 offset tuple places a def-chain wheel", wheelOk);
+        defwheels.CloseArchives();
 
         // ---- a map of the wrong version: rejected, version named
         ScsContent badmap = new();
@@ -145,6 +152,7 @@ public sealed partial class TestScsLoader : TestCase
             !badmap.HasScene() && badmap.LastError() != "");
         Check("loader: wrong map version names the expected version",
             badmap.LastError().Contains("900") && badmap.LastError().Contains("898"));
+        badmap.CloseArchives();
 
         // ---- garbage archive + malformed sidecar: readable rejections
         ScsContent garbage = new();
@@ -154,13 +162,17 @@ public sealed partial class TestScsLoader : TestCase
 
         // ---- a map update under the SAME mbd path must not serve a stale
         // extraction: the remap variant rewrites MAP.scs with two more
-        // buildings (8 instances), and a reload must see the new sectors
+        // buildings (8 instances), and a reload must see the new sectors.
+        // WriteFixture rewrites the archives in place, so every set opened
+        // above is released by now (a rejected/garbage open closes itself).
         Check("loader: remap fixture writes cleanly", WriteFixture(Fixture, "remap") == "");
         ScsContent remapped = new();
         Check("loader: updated map re-extracts (no stale extract served)",
             remapped.OpenDir(ProjectSettings.GlobalizePath(Fixture))
             && remapped.GetStats().Get("objects", 0).AsInt32() >= 8);
-        // restore the canonical fixture for the suites that follow
+        // restore the canonical fixture for the suites that follow — only
+        // possible once the remap set has released the same archives
+        remapped.CloseArchives();
         WriteFixture(Fixture, "good");
         return Task.CompletedTask;
     }

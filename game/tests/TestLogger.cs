@@ -20,7 +20,17 @@ public sealed partial class TestLogger : TestCase
         GameLog.Error("logger self-check: error line");
 
         Check("log file exists after the first line", File.Exists(GameLog.CurrentLogFile));
-        string text = File.ReadAllText(GameLog.CurrentLogFile);
+        // GameLog keeps the file open for writing (FileShare.Read, see its
+        // EnsureFile) and File.ReadAllText asks for FileShare.Read itself, so
+        // it is refused with "used by another process" while the game runs.
+        // Read through a stream that shares write and delete as well.
+        string text;
+        using (FileStream stream = new(GameLog.CurrentLogFile, FileMode.Open,
+            System.IO.FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            using StreamReader reader = new(stream);
+            text = reader.ReadToEnd();
+        }
         Check("info line recorded with its level tag",
             text.Contains("INFO") && text.Contains("info line"));
         Check("debug lines always reach the file (the live window is verbose)",

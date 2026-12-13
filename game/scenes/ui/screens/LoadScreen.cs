@@ -117,8 +117,9 @@ public sealed partial class LoadScreen : Control
 
     /// <summary>
     /// The screen became visible: refresh the recent list, clear the status,
-    /// prefill the path with the last loaded directory (the ETS2 mod folder by
-    /// default), and put focus in the path field (Enter loads it straight away).
+    /// prefill the path with the last loaded directory (falling back to the
+    /// detected ETS2 mod folder; left blank when neither is available), and
+    /// put focus in the path field (Enter loads it straight away).
     /// </summary>
     public void Opened()
     {
@@ -127,7 +128,9 @@ public sealed partial class LoadScreen : Control
         if (PathEdit.Text.StripEdges() == "")
         {
             string last = Game.Instance.SettingsGet("game", "last_content", "").AsString();
-            PathEdit.Text = last != "" ? last : Game.DefaultContentDir;
+            string prefill = last != "" ? last : Game.DefaultContentDir;
+            if (prefill != "")
+                PathEdit.Text = prefill;
         }
         PathEdit.GrabFocus();
     }

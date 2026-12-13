@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Godot;
@@ -23,11 +24,38 @@ namespace BusSimulator.Tests;
 /// the order, aggregates the counters and turns failures into the exit
 /// code — Quit(1) — because script errors and failed checks do NOT make
 /// godot exit non-zero by themselves (see the godot-gdscript-headless-
-/// testing skill).
+/// testing skill). A suite that throws costs ONE failure and the loop moves
+/// on; the summary and Quit() sit in a finally, so no exception can leave a
+/// headless run alive.
 /// </summary>
 public sealed partial class TestRunner : Node
 {
+    private int _checks;
+    private int _fails;
+
     public override async void _Ready()
+    {
+        try
+        {
+            await RunAll();
+        }
+        catch (Exception ex)
+        {
+            // Nothing may escape an async void override: the exception would
+            // land on Godot's synchronization context, skip the summary and
+            // leave the headless process waiting forever.
+            _fails += 1;
+            GD.Print($"  FAIL  runner threw {ex.GetType().Name}: {ex.Message}");
+            GD.PushError($"test runner aborted:\n{ex}");
+        }
+        finally
+        {
+            GD.Print($"=== {_checks} checks, {_fails} failed ===");
+            GetTree().Quit(_fails > 0 ? 1 : 0);
+        }
+    }
+
+    private async Task RunAll()
     {
         // Order matters: TestScsLoader writes the user://scs_fixture content
         // sets the camera / collision / converters / UI / boot suites read.
@@ -57,17 +85,25 @@ public sealed partial class TestRunner : Node
             order.Add(new TestAppBoot());
         }
 
-        int checks = 0;
-        int fails = 0;
         foreach (TestCase suite in order)
         {
-            AddChild(suite);
-            await suite.RunAsync();
-            checks += suite.Checks;
-            fails += suite.Fails;
+            // a throwing suite costs one failure — never the remaining
+            // suites and never the final Quit()
+            try
+            {
+                AddChild(suite);
+                await suite.RunAsync();
+            }
+            catch (Exception ex)
+            {
+                _fails += 1;
+                string name = suite.GetType().Name;
+                GD.Print($"  FAIL  {name} threw {ex.GetType().Name}: {ex.Message}");
+                GD.PushError($"test suite {name} threw:\n{ex}");
+            }
+            _checks += suite.Checks;
+            _fails += suite.Fails;
             suite.QueueFree();
         }
-        GD.Print($"=== {checks} checks, {fails} failed ===");
-        GetTree().Quit(fails > 0 ? 1 : 0);
     }
 }

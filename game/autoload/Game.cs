@@ -95,15 +95,19 @@ public sealed partial class Game : Node
             DownloadContent(UrlPending);
         else if (scsArg != "")
             LoadContentPath(scsArg);
-        else
+        else if (DisplayServer.GetName() != "headless")
         {
-            // the last successfully loaded content directory loads again by
-            // itself; a fresh install with nothing remembered falls back to
-            // the default content folder (the standard ETS2 mod location)
+            // desktop: the last successfully loaded content directory loads
+            // again by itself; a fresh install with nothing remembered falls
+            // back to the standard ETS2 mod location (DefaultContentDir is ""
+            // when no Documents folder can be resolved, so neither branch
+            // loads). Headless runs (tests, CI) skip this so boot never
+            // depends on the machine's installed content; --scs= and --url=
+            // above still load.
             string last = SettingsGet("game", "last_content", "").AsString();
             if (last != "" && DirAccess.DirExistsAbsolute(last))
                 LoadContentPath(last);
-            else if (DirAccess.DirExistsAbsolute(DefaultContentDir))
+            else if (DefaultContentDir != "" && DirAccess.DirExistsAbsolute(DefaultContentDir))
                 LoadContentPath(DefaultContentDir);
         }
         ApplyAudioSettings();
@@ -155,12 +159,36 @@ public sealed partial class Game : Node
     // ---------------------------------------------------------------------------
 
     /// <summary>
-    /// The default content folder — the standard ETS2 mod location, where the
-    /// player's installed mods already live. It auto-loads at boot when no
-    /// --scs= was passed and nothing was previously loaded, and it prefills
-    /// the load screen's path field.
+    /// The default content folder - the standard ETS2 mod location,
+    /// &lt;Documents&gt;/Euro Truck Simulator 2/mod, resolved from the OS Documents
+    /// folder so no developer machine path ships in the game. Empty when the
+    /// Documents folder cannot be resolved; callers treat empty as "no
+    /// default" (the boot auto-load's existence test then simply does not
+    /// fire, and the load screen leaves the path field blank). Desktop boot
+    /// auto-loads it when no --scs= was passed and nothing was previously
+    /// loaded; the load screen prefills it otherwise.
     /// </summary>
-    public const string DefaultContentDir = "C:/Users/User/Documents/Euro Truck Simulator 2/mod";
+    public static readonly string DefaultContentDir = ResolveDefaultContentDir();
+
+    /// <summary>
+    /// Resolve the platform Documents folder (USERPROFILE/HOME when the OS
+    /// cannot report one) and append the ETS2 mod path. "" when the Documents
+    /// folder is unknown or absent.
+    /// </summary>
+    private static string ResolveDefaultContentDir()
+    {
+        string documents = OS.GetSystemDir(OS.SystemDir.Documents).Replace('\\', '/');
+        if (documents == "" || documents == ".")
+        {
+            string home = OS.GetEnvironment(OS.GetName() == "Windows" ? "USERPROFILE" : "HOME");
+            if (home == "")
+                return "";
+            documents = home.Replace('\\', '/').PathJoin("Documents");
+        }
+        if (!DirAccess.DirExistsAbsolute(documents))
+            return "";
+        return documents.PathJoin("Euro Truck Simulator 2").PathJoin("mod");
+    }
 
     /// <summary>
     /// Load a content directory of .scs archives. Returns true on success. A
