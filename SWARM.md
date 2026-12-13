@@ -3,9 +3,18 @@
 How the orchestrator (main session) runs subagents on Bus Simulator work.
 Spawn rule first, because everything else hangs off it:
 
-**Every subagent is spawned with `model = "opencode/deepseek-v4-flash-free"`
+**Every subagent is spawned with `model = "opencode/deepseek-v4.1-flash-free"`
 (DeepSeek V4.1 Flash Free).** Always explicit — never inherit the session
 model.
+
+Quota fallback: if DeepSeek hits its free-usage limit mid-wave, workers may
+run on the session model (`opencode/muse-ember-1.1-free` on this machine)
+ONLY with a ledger ruling + user awareness; revert to DeepSeek when quota
+durably returns.
+
+Dead workers can leave orphaned uncommitted diffs with no report — the
+replacement worker must review-and-verify such diffs before trusting them
+(never discard blindly, never trust blindly).
 
 ## 1. When to swarm
 
@@ -41,9 +50,9 @@ Every subagent prompt carries:
 Wave pattern (1 message = parallel):
 
 ```text
-subagent(general, model="opencode/deepseek-v4-flash-free", background=true, "Task 1 scope...")
-subagent(general, model="opencode/deepseek-v4-flash-free", background=true, "Task 2 scope...")
-subagent(general, model="opencode/deepseek-v4-flash-free", background=true, "Task 3 scope...")
+subagent(general, model="opencode/deepseek-v4.1-flash-free", background=true, "Task 1 scope...")
+subagent(general, model="opencode/deepseek-v4.1-flash-free", background=true, "Task 2 scope...")
+subagent(general, model="opencode/deepseek-v4.1-flash-free", background=true, "Task 3 scope...")
 ```
 
 All three in one response = they run concurrently. One per response =
@@ -52,8 +61,9 @@ or output).
 
 ## 4. Report contract
 
-Each implementer writes `.superpowers/sdd/bs-swarm/task-N-report.md` and
-returns only:
+Each implementer writes its report in the EXECUTING tree — worktree:
+`<tree>/.superpowers/map-wave/task-N-report.md`; main-tree work:
+`.superpowers/sdd/bs-swarm/task-N-report.md` — and returns only:
 
 ```text
 Status: DONE | DONE_WITH_CONCERNS | BLOCKED
@@ -70,15 +80,23 @@ return message is re-read on every later turn, the report is not.
 1. `git diff --stat` + read the diff of every touched file.
 2. `dotnet build game/BusSimulator.csproj` — must be 0 warnings.
 3. Full headless suite via the real Godot console exe (see §7).
-4. Grey-area fixes the agents flagged go to the ledger, not into scope
+4. When loader/map code changed, the real-content suite (`--scs=...`) is
+   part of integration — not optional (see §7).
+5. Revert import noise before committing (`godot --import` rewrites e.g.
+   `game/icon.svg.import`; check `git status` for files no worker owns).
+6. UI changes need the screenshot set + review (AGENTS.md §0) before
+   "done".
+7. Grey-area fixes the agents flagged go to the ledger, not into scope
    creep.
-5. One Conventional Commit per logical change on `main`, authored as
+8. One Conventional Commit per logical change on `main`, authored as
    `RohanDaCoder <102975537+RohanDaCoder@users.noreply.github.com>`.
-6. Report the tally (`N checks, M failed`, exit code) to the user.
+9. Report the tally (`N checks, M failed`, exit code) to the user.
 
 ## 6. Ledger
 
-`.superpowers/sdd/bs-swarm/progress.md` — one line per task:
+`.superpowers/sdd/bs-swarm/progress.md` in the MAIN tree — one line per
+task, regardless of where code was edited (worktree or main tree).
+Reports live in the executing tree instead (see §4):
 
 ```text
 Task N: <status> (<short summary>). Build/run: <pending|green|red>.
@@ -106,6 +124,11 @@ dotnet build game/BusSimulator.csproj
 & $exe --headless --path game res://tests/test_scene.tscn
 & $exe --headless --path game res://tests/test_scene.tscn -- "--scs=C:/Users/User/Documents/Euro Truck Simulator 2/mod"
 ```
+
+- Python on this machine: use `py` (uv-managed CPython 3.14); bare
+  `python`/`python3` resolve to the Microsoft Store stub and fail.
+- Throwaway probe projects live under `%TEMP%\opencode\hashprobe*` —
+  never in the repo.
 
 ## 8. Worktrees
 
@@ -140,3 +163,12 @@ dotnet build game/BusSimulator.csproj
   argument errors drop the sector, never the map.
 - The first hard crash you fix is rarely the last: re-run the real-content
   suite after every reader patch and read the new stack, not the old one.
+- Orphaned-diff pattern: a worker dies on quota mid-edit, leaving an
+  uncommitted diff and no report — verify by probe/replication, then
+  keep/repair/revert per evidence (never blind-discard, never blind-trust).
+- Offline-simulation verification is NOT compile verification: the first
+  integration build failed with 7 errors its author predicted — the
+  orchestrator `dotnet build` is the compile gate; budget one fix-loop
+  round per wave.
+- `DirAccess.FileExistsAbsolute` trap: it does not exist in the Godot 4.7
+  C# bindings — use `FileAccess.FileExists(path)` (see AGENTS.md §4).

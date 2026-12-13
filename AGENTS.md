@@ -30,6 +30,12 @@ GUI is never needed and never to be opened by an agent.
   origin vX.Y.Z` → release.yml gates, exports Windows + Linux, and
   publishes the GitHub Release. Never publish a release by hand or from
   a branch push.
+- **Swarm work follows `SWARM.md` (repo root):** orchestrator + implementer
+  subagents, subagent model `opencode/deepseek-v4.1-flash-free` (explicit
+  always, never inherited). Quota fallback ruling: if the free model hits
+  its usage limit, workers may run on the session model with a ledger
+  ruling until quota returns; never silently inherit. Pushing
+  branches/commits is allowed; RELEASES remain tag-based only (above).
 - **If the GitHub token is invalid/expired/recycled and the push is
   refused: ALWAYS produce a git bundle instead** — you cannot always
   push, but the finished work must never be lost. Commit locally, then:
@@ -53,6 +59,13 @@ GODOT=Godot_v4.7.2-stable_mono_linux.x86_64   # download once (the .NET build:
 # https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_mono_linux_x86_64.zip
 ```
 
+**Windows (winget):** via winget `GodotEngine.GodotEngine.Mono` the `godot`
+alias is a symlink and the mono build crashes with ".NET: Assemblies not
+found" because it resolves `GodotSharp/` relative to its real exe. Always
+invoke the real console exe
+(`…\Godot_v4.7.2-stable_mono_win64\Godot_v4.7.2-stable_mono_win64_console.exe`
+under the winget package dir on this machine).
+
 **After any script change, run the checks in this order:**
 
 ```sh
@@ -71,7 +84,7 @@ $GODOT --headless --path game --import
 #     from NuGet — a plain clone builds offline after the first restore):
 dotnet build game/BusSimulator.csproj
 
-# 2. full test suite (190 checks headless: one suite per file under tests/ —
+# 2. full test suite (currently 223 checks, headless: one suite per file under tests/ —
 #    parse-every-script, RoadNetwork units incl. the deterministic traffic
 #    LCG, the SCS loader battery (union index, duplicate hash, missing dir,
 #    bad version), the asset converters (PMD/PMG, MAT/TOBJ/BC1 DDS, PMC
@@ -185,6 +198,31 @@ The bugs these rules fixed once already — they stay fixed:
 - **Sample()/Respawn() return null when empty** (the old GDScript rule
   "Dictionaries cannot be null, callers test is_empty()" became a plain
   nullable return in the C# port); callers null-check.
+- **NO fallback world/bus.** `CanDrive` requires a loaded scene with
+  instances > 0 AND a real bus; the fallback box body is gone
+  (`Bus.BuildFallbackBody` deleted; `ScsContent` reports `HasBus() = false`
+  when bus models are missing). `Game.LoadContentPath` rejects incomplete
+  sets with the missing piece named; on non-headless runs it also requires
+  the official archive names (`BSN MAP.scs` + `BSNMODELS.scs`) — the game
+  runs on official BSN assets only (the headless test harness is exempt
+  from the filename check only).
+- **Model definitions live in `/def/world/*.sii` on real content**
+  (`model_def`/`sign_model`/`building_model` units carrying the `.pmd` in
+  `model_desc`; only `road_edge`/`terrain_edge` use `model` directly). The
+  `/model/**/*.sii` `model_data` convention is the synthetic fixture's
+  shape and is still walked. The unit registry is case-insensitive (map
+  tokens are lowercased by TruckLib's `Token` charset while definition
+  names keep case). Buildings items reference `building_scheme` units,
+  resolved conservatively (all refs must agree on one `.pmd`). Some tokens
+  (base-game defs) legitimately stay unresolved when only mod archives are
+  present — skipped with a log line, never a crash.
+- **Traffic/bus def resolution on real content:** `traffic_vehicle` units
+  carry NO direct model attribute — resolve via `accessories[]` →
+  `vehicle_accessory` `data_path` → chassis def `.pmd` chain (deduped by
+  mesh). Vehicle defs are `accessory_truck_data` `fallback[]` slot files
+  (chassis/cabin via `detail_model`); with no sidecar vehicle named, the
+  loader scans `def/vehicle/truck/` for a loadable truck def (preferring
+  both-slots).
 
 ## 3b. UI (the "destination board" design system, separated screens)
 
@@ -210,8 +248,9 @@ design system: tokens and rules live in `UiTheme.cs`'s header comment.
 - **Widgets come from `UiBuilder.cs`, the ONE construction vocabulary**
   (`label` / `field_label` / `value_label` / `caption` / `button` /
   `menu_button` / `back_button` / `vcol` / `row` / `spacer` / `rule` /
-  `set_text` / the `board()` overlay skeleton). Every builder adds the
-  child itself and returns it — call sites stay one line per widget.
+  `line_edit` / `v_rule` / `set_text` / the `board()` overlay skeleton).
+  Every builder adds the child itself and returns it — call sites stay one
+  line per widget.
   Do NOT hand-roll `Label.new()` chains in a screen: the shared look
   (LiveryButton vernacular, section captions, hairline rules) lives in
   the builder, not copy-pasted per screen.
@@ -232,6 +271,8 @@ design system: tokens and rules live in `UiTheme.cs`'s header comment.
   sign amber = destination signage/live data ONLY, rubber-black sign
   beds, livery red = edge stripe + warnings only). Do not use amber or
   red decoratively.
+- **Progress/status text on ivory boards uses navy.** Amber on ivory is
+  ~1.9:1 and unreadable; amber is reserved for dark sign beds/live data.
 - **Engine copy is ENGLISH, always.** The engine is content-agnostic;
   content (stop names, map names, the `currency_symbol` in the sidecar's
   economy) may carry its own language and is displayed verbatim.
@@ -241,6 +282,9 @@ design system: tokens and rules live in `UiTheme.cs`'s header comment.
   action is (Drive once a pack can drive, Load Content otherwise, the path
   field on the load screen, Resume on pause). A hidden screen must never
   keep focus — `_refresh_visibility` releases it.
+- **Keyboard focus styleboxes are explicit in the theme** for
+  `HSlider`/`CheckBox`/`CheckButton`/`LiveryButton` — focus must be
+  visible, not incidental.
 - **Layout traps found by probe** (`tests/ui_rect_probe.tscn` — run it to
   dump real rects):
   - a standalone (non-container) Control tracks its minimum size, but the
@@ -382,6 +426,29 @@ keep it that way (they apply to every new file, game or test alike):
   variable ~30 Hz frame steps can misbehave (the bus deadzone 0.08 ate
   the 60 Hz accel step 3.8/60 = 0.063 and the bus could never move).
   Re-check any dt-multiplied thresholds.
+- **`DirAccess.FileExistsAbsolute` does not exist** in the Godot 4.7 C#
+  bindings — use `FileAccess.FileExists(path)`.
+- **Winget `godot` symlink trap:** the winget `godot` alias crashes with
+  ".NET: Assemblies not found" (§1 Windows note is the fix — invoke the
+  real console exe).
+- **The headless test gate must be exception-isolated:** a throwing suite
+  must never hang the process. `TestRunner` runs suites in `RunAll()` with
+  a per-suite catch and tally+`Quit` in `finally`; script errors alone do
+  not set the exit code.
+- **Reading a file the game itself holds open for writing** (the live log)
+  needs `FileShare.ReadWrite | FileShare.Delete` on Windows;
+  `File.ReadAllText` cannot coexist with the writer.
+- **HashFS packs may lack intermediate directory entries** (bare file
+  entries): directory listings then return empty for those paths (handled
+  in the vendored reader) — discovery code must tolerate missing listings
+  and prefer direct path lookups where possible.
+- **Vendored TruckLib sector reader:** a duplicate item UID across
+  `.aux`/`.base` must be last-copy-wins (`Dictionary.Add` threw
+  `ArgumentException` and aborted the whole map on real BSN content);
+  per-sector drops (incl. `ArgumentException`) keep the rest of the map
+  loadable.
+- **Python on the dev machine:** use `py` (uv-managed CPython 3.14); bare
+  `python`/`python3` resolve to the Microsoft Store stub and fail.
 
 ## 5. Multiplayer roadmap (explicitly deferred)
 
@@ -427,6 +494,8 @@ install` restores them on a fresh clone):
   only, never embedded in remotes or URLs.
 - **`frontend-design`** — read before any UI work in `game/scenes/ui/`
   (§3b is the distilled result of the first pass).
+- **`SWARM.md`** (repo root) — the swarm protocol: orchestrator/worker
+  roles, report contract, ledger (§0).
 
 ## 8. CI & releases (tag-based)
 
