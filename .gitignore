@@ -16,6 +16,9 @@ __pycache__/
 **/obj/
 *.user
 
+# native binaries (exports are CI artifacts, never committed)
+*.exe
+
 # Android gradle build (the installed per-project template + gradle outputs —
 # installed from the export templates' android_source.zip on demand, never
 # committed) and the generated IDE solution (dotnet/godot regenerate it)
