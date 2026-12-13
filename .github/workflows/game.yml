@@ -54,7 +54,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Build UI fonts (generated, never committed)
+      - name: 🔤 Build fonts
         run: |
           pip install fonttools
           python3 tools/font_build.py
@@ -63,7 +63,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Build the C# content layer (zero warnings, warnings as errors)
+      - name: 🔨 Build .NET
         run: dotnet build game/BusSimulator.csproj
 
       # Same requirement as release.yml: Godot checks File.Exists() for
@@ -72,7 +72,7 @@ jobs:
       # dotnet root between SDKs, the newest template pack wins and emits
       # .slnx, which Godot cannot see. The classic header is enough;
       # `dotnet sln add` fills in the project and configuration sections.
-      - name: Create the C# solution (required by the .NET exporter)
+      - name: 🧩 Create solution
         run: |
           printf '%s\n' \
             'Microsoft Visual Studio Solution File, Format Version 12.00' \
@@ -82,19 +82,19 @@ jobs:
             > game/BusSimulator.sln
           dotnet sln game/BusSimulator.sln add game/BusSimulator.csproj
 
-      - name: Setup Godot (.NET build) + mono export templates
+      - name: 🎮 Setup Godot .NET
         uses: chickensoft-games/setup-godot@ac93246ea68518a384c1c280a496e5989341f2f6 # v2.4.3
         with:
           version: ${{ env.GODOT_VERSION }}
           use-dotnet: true
           include-templates: true
 
-      - name: Import project (global class cache — nothing parses without it)
+      - name: ⚙️ Import project
         run: godot --headless --path game --import
 
       # --path chdir's into the project, so the preset's export path
       # (builds/BusSimulator-Windows-x86_64.zip) lands at game/builds/.
-      - name: Export Windows Desktop
+      - name: 🪟 Export Windows
         run: |
           mkdir -p game/builds
           godot --headless --path game --export-release "Windows Desktop"

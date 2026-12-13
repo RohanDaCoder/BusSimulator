@@ -51,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: The tag must match the project version
+      - name: 🏷️ Check tag version
         run: |
           v="$(grep -oP 'config/version="\K[^"]+' game/project.godot)"
           if [ "v$v" != "${GITHUB_REF_NAME}" ]; then
@@ -64,7 +64,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Build UI fonts (generated, never committed)
+      - name: 🔤 Build fonts
         run: |
           pip install fonttools
           python3 tools/font_build.py
@@ -73,7 +73,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      - name: Build the C# content layer (zero warnings, warnings as errors)
+      - name: 🔨 Build .NET
         run: dotnet build game/BusSimulator.csproj
 
       # Godot's .NET exporter checks for this exact solution file
@@ -86,7 +86,7 @@ jobs:
       # between SDKs, the newest template pack wins and emits .slnx, which
       # Godot cannot see. The classic header is enough; `dotnet sln add`
       # fills in the project entry and configuration sections.
-      - name: Create the C# solution (required by the .NET exporter)
+      - name: 🧩 Create solution
         run: |
           printf '%s\n' \
             'Microsoft Visual Studio Solution File, Format Version 12.00' \
@@ -96,17 +96,17 @@ jobs:
             > game/BusSimulator.sln
           dotnet sln game/BusSimulator.sln add game/BusSimulator.csproj
 
-      - name: Setup Godot (.NET build) + mono export templates
+      - name: 🎮 Setup Godot .NET
         uses: chickensoft-games/setup-godot@ac93246ea68518a384c1c280a496e5989341f2f6 # v2.4.3
         with:
           version: ${{ env.GODOT_VERSION }}
           use-dotnet: true
           include-templates: true
 
-      - name: Import project (global class cache — nothing parses without it)
+      - name: ⚙️ Import project
         run: godot --headless --path game --import
 
-      - name: Export (Windows Desktop preset, then Linux)
+      - name: 📤 Export builds
         run: |
           mkdir -p game/builds
           godot --headless --path game --export-release "Windows Desktop"
@@ -137,7 +137,7 @@ jobs:
           # loads at runtime, not merely that bytes are present.
           timeout 120 ./game/builds/BusSimulator-Linux-x86_64 --headless --quit
 
-      - name: Write bs_update.json (the self-updater's manifest)
+      - name: 📝 Update manifest
         run: |
           python3 tools/update_manifest.py --builds game/builds \
             --tag "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}"
@@ -164,14 +164,14 @@ jobs:
           name: builds
           path: dist
 
-      - name: Checksums
+      - name: 🔐 Checksums
         run: |
           cd dist
           find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -print0 \
             | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Create the release with the builds
+      - name: 🚀 Publish release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
