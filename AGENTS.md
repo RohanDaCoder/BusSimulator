@@ -488,6 +488,13 @@ When wiring it (follow `.agents/skills/godot-multiplayer/`):
    state; passengers/money are host-side gameplay, speed/steer/yaw sync
    client→host or host→clients per the skill's authority patterns).
 3. `Game` autoload stays services-only (never per-run state).
+4. **Vanilla parity is a hard requirement.** Gameplay must be bit-identical
+   across peers: the deterministic sim consumes content constants verbatim,
+   with no client-side physics/economy divergence. The host validates every
+   replicated gameplay claim (transforms within physics plausibility;
+   money/passengers host-owned) — anything a modified client could fabricate
+   is re-derived or rejected, so legitimate clients never trip
+   anti-cheat-style sanity flags and modified clients gain nothing.
 
 ## 6. The web decision (dropped — do not rebuild it)
 
