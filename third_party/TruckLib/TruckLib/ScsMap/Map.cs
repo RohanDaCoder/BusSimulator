@@ -434,7 +434,7 @@ namespace TruckLib.ScsMap
                     sectorKvp.Value.Read();
                 }
                 catch (Exception ex) when (ex is NotImplementedException or KeyNotFoundException
-                    or FormatException or InvalidDataException or IOException)
+                    or FormatException or InvalidDataException or IOException or ArgumentException)
                 {
                     // BSN patch: real BSN mod content carries item types this
                     // snapshot has no serializer for (e.g. 0xA3000001). A

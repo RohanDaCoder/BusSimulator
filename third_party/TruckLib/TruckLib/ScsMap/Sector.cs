@@ -278,7 +278,13 @@ namespace TruckLib.ScsMap
                     Trace.WriteLine($"{itemType} in {file}?");
                 }
 
-                MapItems.Add(item.Uid, item);
+                // a real mod can carry the same item UID in more than one
+                // file (signs legitimately live in aux *and* base). Add()
+                // threw on the second copy and took the whole map down; the
+                // later copy wins, which is the same rule the archives use.
+                if (MapItems.ContainsKey(item.Uid))
+                    Trace.WriteLine($"{itemType} UID {item.Uid} in {file} twice - last wins");
+                MapItems[item.Uid] = item;
             }
         }
 
