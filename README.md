@@ -32,7 +32,7 @@ graph LR
 **Players** — no build step:
 
 1. Download the latest export from [Releases](https://github.com/RohanDaCoder/BusSimulator/releases) — a single self-contained executable (Windows `.exe` / Linux binary; the `.pck` is embedded).
-2. Put the mod's `.scs` archives in one directory, plus the optional `gameplay.json` sidecar (economy, stops, spawn — see [docs/CONTENT.md](docs/CONTENT.md)). For the BSN mod the file list is published at <https://aramit.org/manifest.json>; verify sizes/hashes against it. Note: the map archive was not publicly hosted at the time of writing — without it the engine runs the documented fallbacks (no world geometry, the fallback bus body, a clear error in the log).
+2. Put the mod's `.scs` archives in one directory, plus the optional `gameplay.json` sidecar (economy, stops, spawn — see [docs/CONTENT.md](docs/CONTENT.md)). For the BSN mod the file list is published at <https://aramit.org/manifest.json>; verify sizes/hashes against it. Note: the map archive was not publicly hosted at the time of writing - without a complete set (map + models + definitions + assets) the load is rejected with the missing piece named; there is no fallback world or bus.
 3. Launch, point **Load Content…** at the directory (or start with `--scs=DIR`), wait for the screen to auto-close, and hit **Drive**.
 
 **From source:** `godot --path game -- --scs=/path/to/my-content` (needs the .NET build first — see [Development](#development)).
@@ -64,7 +64,7 @@ Offline, rate-limited or behind a proxy? The game just plays the current version
 
 | flag | effect |
 | --- | --- |
-| `--scs=DIR` / `--url=URL` | load content at boot (a local directory / a .zip download) |
+| `--scs=DIR` | load content at boot (a local directory) |
 | `--auto-start` | enter DRIVE as soon as a pack is loaded |
 | `--demo` | self-driving bus (trailers / screenshots) |
 | `--at=X,Z[,YAW]` | start the bus somewhere else (the pack spawn is a depot parking bay) |
@@ -88,7 +88,7 @@ pip install fonttools                       # UI fonts are generated, never comm
 python3 tools/font_build.py                 # generate them (CI does this before --import)
 dotnet build game/BusSimulator.csproj       # the C# content layer (TruckLib vendored; .NET 8 SDK)
 godot --headless --path game --import       # class cache
-godot --headless --path game res://tests/test_scene.tscn               # 190 checks
+godot --headless --path game res://tests/test_scene.tscn               # 223 checks
 godot --headless --path game res://tests/test_scene.tscn -- --scs=DIR  # + real-content integration
 ```
 

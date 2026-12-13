@@ -18,10 +18,8 @@ Point **Load Content…** at the directory (or launch with
 `--scs=/path/to/my-content`). The last loaded directory is remembered and
 reloads on the next launch; a fresh install with no remembered directory
 falls back to the default content folder — the standard ETS2 mod location
-`C:\Users\User\Documents\Euro Truck Simulator 2\mod` — auto-loaded at boot
-when present and prefilled in the load screen's path field. `--url=`
-downloads a `.zip` of `.scs` archives and unpacks it into a content
-directory.
+(`<Documents>\Euro Truck Simulator 2\mod`) — auto-loaded at boot
+when present and prefilled in the load screen's path field.
 
 ## Where to get content (BSN)
 
@@ -32,22 +30,23 @@ archives plus the ASSETS archive(s) containing the vehicle you want to drive
 (`/vehicle/truck/laksanasr2ep4_uni/` is the Laksana Legacy SR2 XDD,
 `man.sr2xhd`) — and verify each file's size + SHA-256 against the manifest
 before use. **Never commit, vendor or redistribute BSN assets** — not in this
-repository, not in releases, not in CI caches. The engine is content-agnostic:
-it reads whatever valid archives it is pointed at and ships none of them.
+repository, not in releases, not in CI caches. Desktop loads require the
+official archive set (`BSN MAP.scs` + `BSNMODELS.scs` must be present); the
+engine ships none of it.
 
 Note: the manifest's `BSN MAP.scs` URL (and the whole `amit7.2.3` file set)
 was dead at the time of the refactor (HTTP 404; the current archive set
 spans `BSN ASSETS 01–08`, `BSN DEFINATION.scs` and `BSNMODELS.scs`, but the
-map archive is not publicly hosted anymore). Without the map archive the
-engine runs the documented fallbacks: no world geometry, the fallback bus
-body, and a clear, actionable error in the log.
+map archive is not publicly hosted anymore). Without the complete archive set
+the load is rejected with the missing piece named (no map, no geometry, or no
+bus) - there is no fallback world or bus body.
 
 ## What is read
 
 | Data | Source | Notes |
 | --- | --- | --- |
 | Map | `map/<name>.mbd` + `map/<name>/` sectors in the map ZIP | **Map format 898 only** (ETS2 1.47–1.48). Other versions are rejected with the version named. |
-| Static geometry | `Model` / `Buildings` map items → `model/**/*.sii` units → `.pmd`/`.pmg` pairs | one `ArrayMesh` per model, batched into per-region MultiMeshes |
+| Static geometry | `Model` / `Buildings` map items → `/def/world/*.sii` definition units (`model_desc`) → `.pmd`/`.pmg` pairs | one `ArrayMesh` per model, batched into per-region MultiMeshes |
 | Collision | `.pmc` proxies of the placed models | sphere/cylinder/box locators become XZ circles (the solids-circle model, AGENTS.md §3) |
 | Roads | `Road` items | road ribbons for rendering + samples for the deterministic traffic network |
 | Terrain | `Terrain` item vertices | sparse ground-height grid (nearest-sample query) |

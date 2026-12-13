@@ -285,6 +285,18 @@ design system: tokens and rules live in `UiTheme.cs`'s header comment.
 - **Keyboard focus styleboxes are explicit in the theme** for
   `HSlider`/`CheckBox`/`CheckButton`/`LiveryButton` — focus must be
   visible, not incidental.
+- **Content loading is staged and threaded on desktop.** `Game` emits
+  `ContentLoadProgress(fraction, status)`; the load screen's bar eases toward
+  the reported fraction (exponential smoothing, snap at 1.0). Threaded loads
+  run the pure parse core on a worker thread with progress/log mirroring
+  marshaled to the main thread (`Game._Process` drain); mesh/texture/audio
+  creation stays on main (world build chunks with frame yields). Headless
+  sync paths are unchanged — tests depend on them.
+- **Settings sub-boards** (Controls/Graphics/Sound) stack on Settings via
+  Ui.cs (`_overlay`), never reach into each other; bindings persist in
+  `[keybinds]`, graphics in `[graphics]` (World re-applies its Environment on
+  `GraphicsSettingsChanged`), audio per-bus (Engine/SFX created at boot,
+  volumes in `[audio]`).
 - **Layout traps found by probe** (`tests/ui_rect_probe.tscn` — run it to
   dump real rects):
   - a standalone (non-container) Control tracks its minimum size, but the
@@ -473,7 +485,7 @@ Reasons: a threaded wasm build needs COOP/COEP on the static host, which
 GitHub Pages does not support reliably (and non-threaded builds break
 the pack-loading worker), plus wasm audio latency. Desktop-first now:
 Linux + Windows export presets. (The gh-pages landing page is gone with
-the .bspk pipeline; `--url=` now downloads a .zip of .scs archives.)
+the .bspk pipeline.)
 
 ## 7. Skills library
 
