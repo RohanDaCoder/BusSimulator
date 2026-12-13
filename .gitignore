@@ -23,8 +23,10 @@ game/android/
 game/BusSimulator.sln
 
 # SCS content directories - NEVER commit, vendor or redistribute mod assets
-# (see docs/CONTENT.md): the engine loads them from where the player put them
-content/
+# (see docs/CONTENT.md): the engine loads them from where the player put them.
+# Anchored to the repo root: an unanchored `content/` also ignores
+# game/src/Content/ (the C# content layer) and would silently drop new files.
+/content/
 *.scs
 
 # isolated worktrees and agent scratch (ledgers, briefs, reports - never code)
