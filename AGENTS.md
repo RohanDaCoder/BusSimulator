@@ -341,6 +341,17 @@ keep it that way (they apply to every new file, game or test alike):
   "misc"/"utils"/"common" dumping grounds — and no growing one file into
   a copy of the whole project (the old 777-line single runner file was
   exactly that; tests are now one suite per file, see below).
+- **Size discipline: split before you sprawl.** Aim for ≤ ~400 lines per
+  file; past ~600 lines a file MUST be split by responsibility (Godot classes
+  that must stay one type split via `partial` files named by concern —
+  `Game.Keybinds.cs`, `ScsContent.Resolvers.cs`; everything else extracts a
+  helper/service class in the layer that owns the concept). A file past
+  ~800 lines needs a recorded exception in its header comment, or it gets
+  split before merge. Splits are behavior-preserving: same public API, same
+  order of operations; the integrator proves it by build + full suite.
+  DRY + OOP restated: one copy of every repeated piece, behavior on the class
+  that owns the data — a second, unrelated responsibility in a file is a
+  missing class, not a longer file.
 - **No clutter.** No dead code, no commented-out blocks, no leftover
   debug prints (`GameLog` is the one logging path — `Debug.dlog` feeds it for
   the F4 ring buffer), no "temporary"
