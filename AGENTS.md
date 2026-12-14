@@ -168,8 +168,10 @@ The bugs these rules fixed once already — they stay fixed:
   the future `MultiplayerSynchronizer` target.
 - **Coordinates: SCS/ETS2 is left-handed, the engine right-handed.** The
   C# content layer mirrors every position (`x' = -x`), flips triangle
-  winding once more (Godot renders CW fronts) and flips UV V
-  (`v' = 1 - v`) — see `ModelConverter.Convert` and
+  winding once more (Godot renders CW fronts); UVs pass through unchanged
+  (`u' = u, v' = v` — SCS/D3D and Godot share the v=0-at-image-top
+  convention, and the world mirror carries the viewpoint with it, so no
+  axis flip is needed or correct) — see `ModelConverter.Convert` and
   `ScsMapLoader.ToEngineTransform`. Never hand-mirror in gameplay code —
   everything the ContentSource hands out is already engine-space. (The
   content layer is `game/src/Content`: `ContentSource` is the interface
