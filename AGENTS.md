@@ -206,8 +206,9 @@ The bugs these rules fixed once already — they stay fixed:
   when bus models are missing). `Game.LoadContentPath` rejects incomplete
   sets with the missing piece named; on non-headless runs it also requires
   the official archive names (`BSN MAP.scs` + `BSNMODELS.scs`) — the game
-  runs on official BSN assets only (the headless test harness is exempt
-  from the filename check only).
+  runs on official BSN assets only (the headless test-scene harness is
+  exempt from the filename check only — detected via cmdline; no other run,
+  windowed or headless, may load non-BSN content).
 - **Model definitions live in `/def/world/*.sii` on real content**
   (`model_def`/`sign_model`/`building_model` units carrying the `.pmd` in
   `model_desc`; only `road_edge`/`terrain_edge` use `model` directly). The
