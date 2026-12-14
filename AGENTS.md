@@ -204,7 +204,7 @@ The bugs these rules fixed once already — they stay fixed:
   instances > 0 AND a real bus; the fallback box body is gone
   (`Bus.BuildFallbackBody` deleted; `ScsContent` reports `HasBus() = false`
   when bus models are missing). `Game.LoadContentPath` rejects incomplete
-  sets with the missing piece named; on non-headless runs it also requires
+  sets with the missing piece named; it also requires
   the official archive names (`BSN MAP.scs` + `BSNMODELS.scs`) — the game
   runs on official BSN assets only (the headless test-scene harness is
   exempt from the filename check only — detected via cmdline; no other run,
